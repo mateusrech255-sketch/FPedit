@@ -1,0 +1,676 @@
+package br.com.fpagency.fpedit.feature.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.FilterBAndW
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import br.com.fpagency.fpedit.domain.model.Project
+import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
+import coil.request.ImageRequest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun HomeHeader(
+    onProClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF00D8F5), Color(0xFF0088FF))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCut,
+                    contentDescription = null,
+                    tint = Color(0xFF071117),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = "FPEdit",
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.3).sp
+            )
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFF15242B),
+            modifier = Modifier
+                .clip(CircleShape)
+                .border(1.dp, Color(0xFF00D8F5).copy(alpha = 0.45f), CircleShape)
+                .clickable(onClick = onProClick)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color(0xFF00D8F5),
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "PRO",
+                    color = Color(0xFF00D8F5),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PrimaryActionsRow(
+    onNewVideoClick: () -> Unit,
+    onEditPhotoClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Card Principal estilo CapCut "Novo Vídeo"
+        Box(
+            modifier = Modifier
+                .weight(1.25f)
+                .height(112.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF00E0FA), Color(0xFF00A3FF))
+                    )
+                )
+                .clickable(onClick = onNewVideoClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddCircle,
+                    contentDescription = "Novo Vídeo",
+                    tint = Color(0xFF051319),
+                    modifier = Modifier.size(30.dp)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Novo Vídeo",
+                    color = Color(0xFF051319),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+
+        // Card Secundário "Editar Foto"
+        Box(
+            modifier = Modifier
+                .weight(0.95f)
+                .height(112.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF151720))
+                .border(1.dp, Color(0xFF252836), RoundedCornerShape(18.dp))
+                .clickable(onClick = onEditPhotoClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = "Editar Foto",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Editar Foto",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+data class QuickTool(val name: String, val icon: ImageVector, val accentColor: Color)
+
+@Composable
+fun QuickToolsGrid(
+    onToolClick: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val tools = listOf(
+        QuickTool("AutoCut", Icons.Rounded.ContentCut, Color(0xFF00D8F5)),
+        QuickTool("Ajustar", Icons.Rounded.Tune, Color(0xFF64B5F6)),
+        QuickTool("Legendas", Icons.Rounded.ClosedCaption, Color(0xFFFFD54F)),
+        QuickTool("Efeitos", Icons.Rounded.AutoFixHigh, Color(0xFFCE93D8)),
+        QuickTool("Filtros", Icons.Rounded.FilterBAndW, Color(0xFF80CBC4)),
+        QuickTool("Áudio", Icons.Rounded.Audiotrack, Color(0xFF4DD0E1)),
+        QuickTool("Texto", Icons.Rounded.TextFields, Color(0xFFFFAB91)),
+        QuickTool("Proporção", Icons.Rounded.AspectRatio, Color(0xFFA5D6A7))
+    )
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(4),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(166.dp)
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        userScrollEnabled = false
+    ) {
+        items(tools.size) { index ->
+            val tool = tools[index]
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onToolClick(tool.name) }
+                    .padding(vertical = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(Color(0xFF151720))
+                        .border(0.8.dp, Color(0xFF232634), RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = tool.icon,
+                        contentDescription = tool.name,
+                        tint = tool.accentColor,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = tool.name,
+                    color = Color(0xFFD5D8E2),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RecentProjectsList(
+    projects: List<Project>,
+    onProjectClick: (String) -> Unit = {},
+    onRenameProject: (Project) -> Unit = {},
+    onDuplicateProject: (String) -> Unit = {},
+    onDeleteProject: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Projetos Recentes",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (projects.isNotEmpty()) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF191B24)
+                ) {
+                    Text(
+                        text = "${projects.size}",
+                        color = Color(0xFF9EA3B4),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        if (projects.isEmpty()) {
+            EmptyProjectsState()
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(projects) { project ->
+                    RecentProjectItem(
+                        project = project,
+                        onClick = { onProjectClick(project.id) },
+                        onRename = { onRenameProject(project) },
+                        onDuplicate = { onDuplicateProject(project.id) },
+                        onDelete = { onDeleteProject(project.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RecentProjectItem(
+    project: Project,
+    onClick: () -> Unit = {},
+    onRename: () -> Unit = {},
+    onDuplicate: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var showMenu by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .width(128.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF171922))
+                .border(0.8.dp, Color(0xFF282B38), RoundedCornerShape(14.dp))
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Movie,
+                contentDescription = null,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(32.dp),
+                tint = Color.White.copy(alpha = 0.28f)
+            )
+
+            if (!project.thumbnail.isNullOrEmpty()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(project.thumbnail)
+                        .decoderFactory(VideoFrameDecoder.Factory())
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = project.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Gradiente sutil inferior para leitura do tempo
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+            )
+
+            val formatStr = remember(project.durationUs) {
+                String.format(
+                    Locale.ROOT,
+                    "%02d:%02d",
+                    project.durationUs / 60000000,
+                    (project.durationUs / 1000000) % 60
+                )
+            }
+            Text(
+                text = formatStr,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            ) {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Mais opções",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    containerColor = Color(0xFF1A1C24)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Renomear", color = Color.White) },
+                        onClick = {
+                            showMenu = false
+                            onRename()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Renomear",
+                                tint = Color.White
+                            )
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Duplicar", color = Color.White) },
+                        onClick = {
+                            showMenu = false
+                            onDuplicate()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Duplicar",
+                                tint = Color.White
+                            )
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Excluir",
+                                color = Color(0xFFFF6B6B)
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onDelete()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Excluir",
+                                tint = Color(0xFFFF6B6B)
+                            )
+                        }
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = project.name,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        val date = remember(project.updatedAt) {
+            SimpleDateFormat("dd/MM/yy", Locale.ROOT).format(Date(project.updatedAt))
+        }
+        Text(
+            text = date,
+            color = Color(0xFF8C90A0),
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
+fun EmptyProjectsState(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 24.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF13151D))
+            .border(0.8.dp, Color(0xFF212430), RoundedCornerShape(16.dp))
+            .padding(28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Rounded.Inbox,
+                contentDescription = null,
+                modifier = Modifier.size(40.dp),
+                tint = Color(0xFF6B7082)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Nenhum projeto ainda",
+                color = Color(0xFFB5B9C7),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+fun FPEditBottomNavigation(
+    selectedTab: Int = 0,
+    onTabSelected: (index: Int, label: String) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier
+) {
+    val navItems = listOf(
+        "Editar" to Icons.Rounded.Edit,
+        "Modelos" to Icons.Rounded.Dashboard,
+        "Lab de IA" to Icons.Rounded.AutoAwesome,
+        "Inbox" to Icons.Rounded.Email,
+        "Eu" to Icons.Rounded.Person
+    )
+
+    Surface(
+        color = Color(0xFF0D0E13),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column {
+            HorizontalDivider(thickness = 0.8.dp, color = Color(0xFF1B1D26))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(60.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                navItems.forEachIndexed { index, (label, icon) ->
+                    val selected = index == selectedTab
+                    val tint = if (selected) Color(0xFF00D8F5) else Color(0xFF8B8F9E)
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onTabSelected(index, label)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = tint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            color = tint,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RenameProjectDialog(
+    project: Project,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember(project) { mutableStateOf(project.name) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF171922),
+        titleContentColor = Color.White,
+        title = { Text("Renomear Projeto", fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nome do projeto") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        onConfirm(name.trim())
+                    }
+                }
+            ) {
+                Text("Salvar", color = Color(0xFF00D8F5), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = Color(0xFFA0A4B3))
+            }
+        }
+    )
+}
