@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,10 +76,47 @@ fun MeScreen(
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showResetDefaultsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showSignOutDialog by remember { mutableStateOf(false) }
+
+    val authProfile = uiState.authProfile
+    val effectiveDisplayName = authProfile?.displayName ?: prefs.displayName
+    val effectiveAvatarUri = authProfile?.effectivePhotoUrl ?: prefs.avatarUri
+    val effectiveEmail = authProfile?.email
+    val effectiveRoleBadge = authProfile?.role ?: if (authProfile != null) "Recrutador" else null
+
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            containerColor = Color(0xFF14161D),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFB3B8C8),
+            title = { Text("Sair da conta", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Você será desconectado da sua conta FP Agency. Seus projetos locais permanecerão salvos neste aparelho."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutDialog = false
+                        viewModel.signOut()
+                    }
+                ) {
+                    Text("Sair", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutDialog = false }) {
+                    Text("Cancelar", color = Color(0xFF949BB0))
+                }
+            }
+        )
+    }
 
     if (showEditProfileDialog) {
         EditProfileDialog(
-            currentName = prefs.displayName,
+            currentName = effectiveDisplayName,
             currentHandle = prefs.handle,
             currentBio = prefs.bio,
             hasAvatar = !prefs.avatarUri.isNullOrBlank(),
@@ -201,10 +240,12 @@ fun MeScreen(
         )
 
         MeProfileHeader(
-            displayName = prefs.displayName,
+            displayName = effectiveDisplayName,
             handle = prefs.handle,
             bio = prefs.bio,
-            avatarUri = prefs.avatarUri,
+            avatarUri = effectiveAvatarUri,
+            email = effectiveEmail,
+            roleBadge = effectiveRoleBadge,
             onAvatarClick = {
                 avatarPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -307,6 +348,30 @@ fun MeScreen(
                 onClick = { showAboutDialog = true },
                 showDivider = false
             )
+        }
+
+        if (authProfile != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+
+            MeSettingsGroup(title = "Conta FP Agency") {
+                MeNavigationSettingRow(
+                    icon = Icons.Rounded.VerifiedUser,
+                    title = "Sessão Conectada",
+                    valueText = authProfile.email ?: authProfile.displayName,
+                    iconTint = Color(0xFF00D8F5),
+                    onClick = {
+                        onShowMessage("Conectado como ${authProfile.displayName}")
+                    }
+                )
+                MeNavigationSettingRow(
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    title = "Sair da conta (Sign Out)",
+                    valueText = "",
+                    iconTint = Color(0xFFFF6B6B),
+                    onClick = { showSignOutDialog = true },
+                    showDivider = false
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(24.dp))

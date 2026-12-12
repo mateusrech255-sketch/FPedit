@@ -39,12 +39,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.data.templates.PublishTemplateState
 import br.com.fpagency.fpedit.domain.export.ExportState
 
 /**
  * Tela de Exportação em Tema Escuro (#121212).
  * Integra Scaffold, ExportTopBar, seletores de configurações (Resolução, FPS, Bitrate, Codec, Formato),
- * SizeEstimatorCard, botão "Iniciar Exportação", ExportProgressOverlay e ExportSuccessDialog.
+ * SizeEstimatorCard, opção de publicar como modelo (estilo CapCut), botão "Iniciar Exportação",
+ * ExportProgressOverlay, ExportSuccessDialog e PublishTemplateDialog.
  */
 @Composable
 fun ExportScreen(
@@ -68,6 +70,14 @@ fun ExportScreen(
         if (state is ExportState.Failed) {
             snackbarHostState.showSnackbar(
                 message = "Erro na exportação: ${state.errorMessage}"
+            )
+        }
+    }
+
+    LaunchedEffect(uiState.publishState) {
+        if (uiState.publishState is PublishTemplateState.Success) {
+            snackbarHostState.showSnackbar(
+                message = "Modelo publicado na aba Modelos!"
             )
         }
     }
@@ -100,7 +110,9 @@ fun ExportScreen(
                 ) {
                     Button(
                         onClick = { viewModel.startExport() },
-                        enabled = uiState.project != null && uiState.exportState !is ExportState.Exporting && uiState.exportState !is ExportState.Validating,
+                        enabled = uiState.project != null &&
+                            uiState.exportState !is ExportState.Exporting &&
+                            uiState.exportState !is ExportState.Validating,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF00D8F5),
                             contentColor = Color(0xFF061318),
@@ -119,7 +131,11 @@ fun ExportScreen(
                         )
                         Spacer(modifier = Modifier.size(8.dp))
                         Text(
-                            text = "Iniciar Exportação",
+                            text = if (uiState.publishAfterExport) {
+                                "Exportar e Publicar Modelo"
+                            } else {
+                                "Iniciar Exportação"
+                            },
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -174,6 +190,12 @@ fun ExportScreen(
                 estimatedSizeFormatted = uiState.estimatedSizeFormatted
             )
 
+            PublishAsTemplateOptionCard(
+                enabled = uiState.publishAfterExport,
+                selectedFormat = uiState.settings.format,
+                onToggle = viewModel::togglePublishAfterExport
+            )
+
             Spacer(modifier = Modifier.height(6.dp))
         }
 
@@ -184,23 +206,46 @@ fun ExportScreen(
 
         val currentExportState = uiState.exportState
         if (currentExportState is ExportState.Completed) {
-            ExportSuccessDialog(
-                outputUriString = currentExportState.outputUriString,
-                onBackToEditor = {
-                    viewModel.cancelExport()
-                    onNavigateBack()
-                },
-                onOpenVideo = { uriString ->
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(Uri.parse(uriString), "video/*")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (uiState.isPublishSheetVisible) {
+                val proj = uiState.project
+                PublishTemplateDialog(
+                    templateTitle = uiState.templateTitle,
+                    templateDescription = uiState.templateDescription,
+                    templateCategory = uiState.templateCategory,
+                    aspectRatioLabel = proj?.let { ExportViewModel.resolveAspectRatioLabel(it) } ?: "9:16",
+                    durationSeconds = ((proj?.durationUs ?: 15_000_000L) / 1_000_000L).toInt().coerceAtLeast(1),
+                    clipsCount = proj?.let { ExportViewModel.resolveClipsCount(it) } ?: 1,
+                    resolution = uiState.settings.resolution,
+                    fps = uiState.settings.frameRate,
+                    currentUser = uiState.currentUser,
+                    publishState = uiState.publishState,
+                    onTitleChange = viewModel::updateTemplateTitle,
+                    onDescriptionChange = viewModel::updateTemplateDescription,
+                    onCategorySelected = viewModel::updateTemplateCategory,
+                    onPublishClick = viewModel::publishAsTemplate,
+                    onDismiss = viewModel::dismissPublishTemplateSheet
+                )
+            } else {
+                ExportSuccessDialog(
+                    outputUriString = currentExportState.outputUriString,
+                    publishState = uiState.publishState,
+                    onBackToEditor = {
+                        viewModel.cancelExport()
+                        onNavigateBack()
+                    },
+                    onOpenVideo = { uriString ->
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(uriString), "video/*")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
                         }
-                        context.startActivity(intent)
-                    } catch (_: Exception) {
-                    }
-                }
-            )
+                    },
+                    onPublishAsTemplate = viewModel::openPublishTemplateSheet
+                )
+            }
         }
     }
 }

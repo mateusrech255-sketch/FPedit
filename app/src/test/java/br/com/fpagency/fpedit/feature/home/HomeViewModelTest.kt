@@ -2,6 +2,8 @@ package br.com.fpagency.fpedit.feature.home
 
 import android.content.Context
 import android.net.Uri
+import br.com.fpagency.fpedit.core.auth.AuthRepository
+import br.com.fpagency.fpedit.core.auth.AuthState
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.media.MediaMetadataResult
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
@@ -20,6 +22,7 @@ import io.mockk.slot
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -39,10 +42,13 @@ class HomeViewModelTest {
     private val mediaInspector: MediaInspector = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
     private val userPreferencesRepository: UserPreferencesRepository = mockk(relaxed = true)
+    private val authRepository: AuthRepository = mockk(relaxed = true)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        every { authRepository.authState } returns MutableStateFlow(AuthState.Unauthenticated)
+        every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
         coEvery { userPreferencesRepository.getSnapshot() } returns UserPreferences()
         mockkStatic(Uri::class)
         every { Uri.parse(any()) } answers {
@@ -89,7 +95,7 @@ class HomeViewModelTest {
         every { projectRepository.getAllProjects() } returns flowOf(expectedProjects)
 
         // When
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository)
+        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
 
         val collectedProjects = mutableListOf<List<Project>>()
         val job = backgroundScope.launch(testDispatcher) {
@@ -121,7 +127,7 @@ class HomeViewModelTest {
             frameRate = 30,
             rotation = 0
         )
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository)
+        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
 
         // When
         viewModel.createNewProject(listOf("content://path/to/media.mp4"))
@@ -151,7 +157,7 @@ class HomeViewModelTest {
         // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.duplicateProject(any()) } returns Unit
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository)
+        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
 
         // When
         viewModel.duplicateProject("proj-123")
@@ -165,7 +171,7 @@ class HomeViewModelTest {
         // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.renameProject(any(), any()) } returns Unit
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository)
+        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
 
         // When
         viewModel.renameProject("proj-123", "Novo Nome")
@@ -179,7 +185,7 @@ class HomeViewModelTest {
         // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.deleteProject(any()) } returns Unit
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository)
+        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
 
         // When
         viewModel.deleteProject("proj-123")

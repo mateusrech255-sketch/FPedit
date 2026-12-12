@@ -2,6 +2,10 @@ package br.com.fpagency.fpedit.feature.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FilterBAndW
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
@@ -74,6 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.fpagency.fpedit.core.auth.CircularUserAvatar
+import br.com.fpagency.fpedit.core.auth.UserProfile
 import br.com.fpagency.fpedit.domain.model.Project
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
@@ -84,6 +92,9 @@ import java.util.Locale
 
 @Composable
 fun HomeHeader(
+    userProfile: UserProfile? = null,
+    avatarUriOverride: String? = null,
+    onAvatarClick: () -> Unit = {},
     onProClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -126,30 +137,46 @@ fun HomeHeader(
             )
         }
 
-        Surface(
-            shape = CircleShape,
-            color = Color(0xFF15242B),
-            modifier = Modifier
-                .clip(CircleShape)
-                .border(1.dp, Color(0xFF00D8F5).copy(alpha = 0.45f), CircleShape)
-                .clickable(onClick = onProClick)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF15242B),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0xFF00D8F5).copy(alpha = 0.45f), CircleShape)
+                    .clickable(onClick = onProClick)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = Color(0xFF00D8F5),
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = "PRO",
-                    color = Color(0xFF00D8F5),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color(0xFF00D8F5),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "PRO",
+                        color = Color(0xFF00D8F5),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (userProfile != null) {
+                CircularUserAvatar(
+                    photoUrl = avatarUriOverride ?: userProfile.effectivePhotoUrl,
+                    displayName = userProfile.displayName,
+                    size = 34.dp,
+                    initialsFontSize = 12.sp,
+                    borderWidth = 1.5.dp,
+                    onClick = onAvatarClick
                 )
             }
         }
@@ -235,6 +262,179 @@ fun PrimaryActionsRow(
     }
 }
 
+@Composable
+fun TranscribeVideoBanner(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF13242E), Color(0xFF151720))
+                )
+            )
+            .border(1.dp, Color(0xFF00D8F5).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF00E0FA), Color(0xFF0094FF))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = Color(0xFF051319),
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Transcrever Vídeo em Texto",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF00D8F5).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "IA",
+                        color = Color(0xFF00D8F5),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Extraia tudo que foi falado para copiar ou legendar",
+                color = Color(0xFFA2A9BC),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Abrir ferramenta de transcrição",
+            tint = Color(0xFF00D8F5),
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+fun VideoToAudioBanner(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF141E2B), Color(0xFF151720))
+                )
+            )
+            .border(1.dp, Color(0xFF4DD0E1).copy(alpha = 0.32f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF26E2D5), Color(0xFF00A3FF))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Audiotrack,
+                contentDescription = null,
+                tint = Color(0xFF051319),
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Converter Vídeo em Áudio",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF4DD0E1).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "CODECS",
+                        color = Color(0xFF4DD0E1),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Extraia em M4A, AAC, Opus, FLAC, WAV ou AMR",
+                color = Color(0xFFA2A9BC),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Abrir conversor de vídeo em áudio",
+            tint = Color(0xFF4DD0E1),
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
 data class QuickTool(val name: String, val icon: ImageVector, val accentColor: Color)
 
 @Composable
@@ -305,7 +505,9 @@ fun QuickToolsGrid(
 @Composable
 fun RecentProjectsList(
     projects: List<Project>,
+    selectedProjectIds: Set<String> = emptySet(),
     onProjectClick: (String) -> Unit = {},
+    onProjectLongClick: (String) -> Unit = {},
     onRenameProject: (Project) -> Unit = {},
     onDuplicateProject: (String) -> Unit = {},
     onDeleteProject: (String) -> Unit = {},
@@ -351,7 +553,10 @@ fun RecentProjectsList(
                 items(projects) { project ->
                     RecentProjectItem(
                         project = project,
+                        isSelected = selectedProjectIds.contains(project.id),
+                        isSelectionMode = selectedProjectIds.isNotEmpty(),
                         onClick = { onProjectClick(project.id) },
+                        onLongClick = { onProjectLongClick(project.id) },
                         onRename = { onRenameProject(project) },
                         onDuplicate = { onDuplicateProject(project.id) },
                         onDelete = { onDeleteProject(project.id) }
@@ -362,10 +567,14 @@ fun RecentProjectsList(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RecentProjectItem(
     project: Project,
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
     onClick: () -> Unit = {},
+    onLongClick: () -> Unit = {},
     onRename: () -> Unit = {},
     onDuplicate: () -> Unit = {},
     onDelete: () -> Unit = {},
@@ -377,7 +586,10 @@ fun RecentProjectItem(
         modifier = modifier
             .width(128.dp)
             .clip(RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Box(
             modifier = Modifier
@@ -445,13 +657,31 @@ fun RecentProjectItem(
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             )
 
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF00D8F5).copy(alpha = 0.25f))
+                        .border(2.dp, Color(0xFF00D8F5), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Selecionado",
+                        tint = Color(0xFF00D8F5),
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
             ) {
-                IconButton(
-                    onClick = { showMenu = true },
+                if (!isSelectionMode) {
+                    IconButton(
+                        onClick = { showMenu = true },
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
@@ -518,6 +748,7 @@ fun RecentProjectItem(
                         }
                     )
                 }
+                }
             }
         }
         Spacer(modifier = Modifier.height(7.dp))
@@ -573,6 +804,7 @@ fun EmptyProjectsState(modifier: Modifier = Modifier) {
 @Composable
 fun FPEditBottomNavigation(
     selectedTab: Int = 0,
+    hasUnreadInbox: Boolean = false,
     onTabSelected: (index: Int, label: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -612,12 +844,22 @@ fun FPEditBottomNavigation(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = tint,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = tint,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            if (index == 3 && hasUnreadInbox) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF00D8F5))
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = label,
@@ -673,4 +915,56 @@ fun RenameProjectDialog(
             }
         }
     )
+}
+
+
+@Composable
+fun SelectionBottomBar(
+    selectedCount: Int,
+    onClearSelection: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xFF0D0E13),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column {
+            HorizontalDivider(thickness = 0.8.dp, color = Color(0xFF1B1D26))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(60.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClearSelection) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancelar",
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        text = "$selectedCount selecionado(s)",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                
+                IconButton(onClick = onDeleteSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = "Excluir",
+                        tint = Color(0xFFFF6B6B)
+                    )
+                }
+            }
+        }
+    }
 }

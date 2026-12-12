@@ -3,6 +3,9 @@ package br.com.fpagency.fpedit.feature.me
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import br.com.fpagency.fpedit.core.auth.AuthRepository
+import br.com.fpagency.fpedit.core.auth.AuthState
+import br.com.fpagency.fpedit.core.auth.UserProfile
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
@@ -35,12 +38,15 @@ class MeViewModelTest {
     private val userPreferencesRepository: UserPreferencesRepository = mockk(relaxed = true)
     private val projectRepository: ProjectRepository = mockk(relaxed = true)
     private val thumbnailRepository: ThumbnailRepository = mockk(relaxed = true)
+    private val authRepository: AuthRepository = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
     private val packageManager: PackageManager = mockk(relaxed = true)
+    private val authStateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        every { authRepository.authState } returns authStateFlow
         every { context.packageName } returns "br.com.fpagency.fpedit"
         every { context.packageManager } returns packageManager
         val pkgInfo = PackageInfo().apply { versionName = "1.0" }
@@ -64,8 +70,11 @@ class MeViewModelTest {
             Project("2", "P2", null, 2L, 2L, 53_000_000L, 1080, 1920, 30, 9f / 16f, emptyList(), sampleExport)
         )
         every { projectRepository.getAllProjects() } returns flowOf(projects)
+        authStateFlow.value = AuthState.Authenticated(
+            UserProfile(uid = "u1", email = "felipe@fpagency.com.br", displayName = "Felipe FP")
+        )
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.uiState.collect {}
         }
@@ -76,6 +85,7 @@ class MeViewModelTest {
         assertEquals("2.5 MB", state.cacheSizeFormatted)
         assertEquals("Felipe", state.preferences.displayName)
         assertEquals("@felipe", state.preferences.handle)
+        assertEquals("Felipe FP", state.authProfile?.displayName)
         job.cancel()
     }
 
@@ -85,7 +95,7 @@ class MeViewModelTest {
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { userPreferencesRepository.clearCache() } returns 0L
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.uiState.collect {}
         }
@@ -104,7 +114,7 @@ class MeViewModelTest {
         every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.uiState.collect {}
         }
@@ -125,5 +135,16 @@ class MeViewModelTest {
         assertEquals("0 B", MeViewModel.formatBytes(0L))
         assertEquals("512 KB", MeViewModel.formatBytes(512 * 1024L))
         assertEquals("12.5 MB", MeViewModel.formatBytes((12.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun `signOut delegates to authRepository`() = runTest {
+        every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
+        every { projectRepository.getAllProjects() } returns flowOf(emptyList())
+
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
+        viewModel.signOut()
+
+        coVerify(exactly = 1) { authRepository.signOut() }
     }
 }

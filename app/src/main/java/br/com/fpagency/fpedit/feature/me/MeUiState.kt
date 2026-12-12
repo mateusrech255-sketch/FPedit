@@ -1,9 +1,11 @@
 package br.com.fpagency.fpedit.feature.me
 
+import br.com.fpagency.fpedit.core.auth.UserProfile
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 
 data class MeUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val authProfile: UserProfile? = null,
     val projectsCount: Int = 0,
     val totalDurationFormatted: String = "00:00",
     val cacheSizeBytes: Long = 0L,

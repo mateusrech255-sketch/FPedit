@@ -522,7 +522,8 @@ class AndroidSpeechTranscriber @Inject constructor(
             val vadEnergy = mutableListOf<Pair<Long, Double>>()
             var sawInputEOS = false
             var sawOutputEOS = false
-            val maxDurationUs = minOf(sourceEndUs, sourceStartUs + 180_000_000L) // cap 3 min per clip
+            val effectiveEndUs = if (sourceEndUs > sourceStartUs) sourceEndUs else Long.MAX_VALUE
+            val maxDurationUs = minOf(effectiveEndUs, sourceStartUs + 600_000_000L) // cap 10 min per clip
             var totalResampledSamples = 0L
 
             while (!sawOutputEOS) {

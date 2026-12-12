@@ -4,9 +4,11 @@ import android.content.Context
 import br.com.fpagency.fpedit.core.media.Media3PlayerControllerImpl
 import br.com.fpagency.fpedit.core.media.MediaPlayerController
 import br.com.fpagency.fpedit.data.media.AndroidSpeechTranscriber
+import br.com.fpagency.fpedit.data.media.AndroidVideoToAudioConverter
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.media.SpeechTranscriber
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
+import br.com.fpagency.fpedit.data.media.VideoToAudioConverter
 import br.com.fpagency.fpedit.domain.timeline.TimelineEngine
 import dagger.Module
 import dagger.Provides
@@ -46,4 +48,10 @@ object MediaModule {
     fun provideSpeechTranscriber(
         @ApplicationContext context: Context
     ): SpeechTranscriber = AndroidSpeechTranscriber(context)
+
+    @Provides
+    @Singleton
+    fun provideVideoToAudioConverter(
+        @ApplicationContext context: Context
+    ): VideoToAudioConverter = AndroidVideoToAudioConverter(context)
 }

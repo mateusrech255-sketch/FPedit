@@ -1,6 +1,5 @@
 package br.com.fpagency.fpedit.feature.me
 
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import br.com.fpagency.fpedit.core.auth.CircularUserAvatar
 import kotlin.math.roundToInt
 
 private val MeCardColor = Color(0xFF14161D)
@@ -116,19 +115,12 @@ fun MeProfileHeader(
     handle: String,
     bio: String,
     avatarUri: String?,
+    email: String? = null,
+    roleBadge: String? = null,
     onAvatarClick: () -> Unit,
     onEditProfileClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val initials = remember(displayName) {
-        displayName.trim()
-            .split(" ")
-            .filter { it.isNotBlank() }
-            .take(2)
-            .joinToString("") { it.first().uppercaseChar().toString() }
-            .ifEmpty { "FP" }
-    }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -140,34 +132,14 @@ fun MeProfileHeader(
                 .size(68.dp)
                 .clickable(onClick = onAvatarClick)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(MeCyan, Color(0xFF0077FF))
-                        )
-                    )
-                    .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!avatarUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = Uri.parse(avatarUri),
-                        contentDescription = "Foto de perfil",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = initials,
-                        color = MeCyanInk,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
+            CircularUserAvatar(
+                photoUrl = avatarUri,
+                displayName = displayName,
+                size = 68.dp,
+                initialsFontSize = 22.sp,
+                borderWidth = 1.5.dp,
+                borderColor = Color.White.copy(alpha = 0.25f)
+            )
 
             Box(
                 modifier = Modifier
@@ -190,16 +162,37 @@ fun MeProfileHeader(
         Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = displayName,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!roleBadge.isNullOrBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MeCyan.copy(alpha = 0.14f),
+                        border = BorderStroke(0.8.dp, MeCyan.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = roleBadge,
+                            color = MeCyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
             Text(
-                text = displayName,
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = handle,
+                text = email?.takeIf { it.isNotBlank() } ?: handle,
                 color = MeCyan,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,

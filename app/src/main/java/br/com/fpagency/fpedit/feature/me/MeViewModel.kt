@@ -3,6 +3,8 @@ package br.com.fpagency.fpedit.feature.me
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.fpagency.fpedit.core.auth.AuthRepository
+import br.com.fpagency.fpedit.core.auth.AuthState
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
 import br.com.fpagency.fpedit.data.project.ProjectRepository
@@ -23,6 +25,7 @@ class MeViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val projectRepository: ProjectRepository,
     private val thumbnailRepository: ThumbnailRepository,
+    private val authRepository: AuthRepository,
     @param:ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -46,11 +49,14 @@ class MeViewModel @Inject constructor(
     val uiState: StateFlow<MeUiState> = combine(
         userPreferencesRepository.userPreferences,
         projectRepository.getAllProjects(),
+        authRepository.authState,
         localActionState
-    ) { prefs, projects, local ->
+    ) { prefs, projects, authState, local ->
         val totalDurationUs = projects.sumOf { it.durationUs.coerceAtLeast(0L) }
+        val authProfile = (authState as? AuthState.Authenticated)?.profile
         MeUiState(
             preferences = prefs,
+            authProfile = authProfile,
             projectsCount = projects.size,
             totalDurationFormatted = formatTotalDuration(totalDurationUs),
             cacheSizeBytes = local.cacheSizeBytes,
@@ -178,6 +184,12 @@ class MeViewModel @Inject constructor(
 
     fun clearFeedbackMessage() {
         localActionState.update { it.copy(feedbackMessage = null) }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            authRepository.signOut()
+        }
     }
 
     companion object {

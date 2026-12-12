@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">FPedit</string>
+    <!-- Opcional: defina aqui o Web Client ID caso queira sobrescrever o default_web_client_id do google-services.json -->
+    <string name="fp_web_client_id" translatable="false"></string>
 </resources>

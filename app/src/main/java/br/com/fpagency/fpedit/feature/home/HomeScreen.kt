@@ -30,24 +30,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import br.com.fpagency.fpedit.domain.model.Project
+import br.com.fpagency.fpedit.feature.inbox.InboxScreen
+import br.com.fpagency.fpedit.feature.inbox.InboxViewModel
 import br.com.fpagency.fpedit.feature.me.MeScreen
+import br.com.fpagency.fpedit.feature.templates.TemplatesScreen
 import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToEditor: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNavigateToTranscribe: () -> Unit = {},
+    onNavigateToAudioConvert: () -> Unit = {},
+    inboxViewModel: InboxViewModel = hiltViewModel()
 ) {
     val projects by viewModel.projects.collectAsState()
+    val authProfile by viewModel.authProfile.collectAsState()
+    val effectiveAvatarUri by viewModel.effectiveAvatarUri.collectAsState()
+    val inboxUiState by inboxViewModel.uiState.collectAsState()
     var projectToRename by remember { mutableStateOf<Project?>(null) }
     var selectedBottomTab by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    
+    var selectedProjectIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedProjectIds.isNotEmpty()
 
-    BackHandler(enabled = selectedBottomTab != 0) {
-        selectedBottomTab = 0
+    BackHandler(enabled = selectedBottomTab != 0 || isSelectionMode) {
+        if (isSelectionMode) {
+            selectedProjectIds = emptySet()
+        } else {
+            selectedBottomTab = 0
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -91,17 +108,29 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            FPEditBottomNavigation(
-                selectedTab = selectedBottomTab,
-                onTabSelected = { index, label ->
-                    when (index) {
-                        0, 4 -> selectedBottomTab = index
-                        else -> scope.launch {
-                            snackbarHostState.showSnackbar("$label estará disponível em breve.")
+            if (isSelectionMode) {
+                SelectionBottomBar(
+                    selectedCount = selectedProjectIds.size,
+                    onClearSelection = { selectedProjectIds = emptySet() },
+                    onDeleteSelected = {
+                        viewModel.deleteProjects(selectedProjectIds.toList())
+                        selectedProjectIds = emptySet()
+                    }
+                )
+            } else {
+                FPEditBottomNavigation(
+                    selectedTab = selectedBottomTab,
+                    hasUnreadInbox = inboxUiState.unreadCount > 0,
+                    onTabSelected = { index, label ->
+                        when (index) {
+                            0, 1, 3, 4 -> selectedBottomTab = index
+                            else -> scope.launch {
+                                snackbarHostState.showSnackbar("$label estará disponível em breve.")
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -109,29 +138,49 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (selectedBottomTab == 4) {
-                MeScreen(
-                    onCreateNewProject = {
-                        multipleMediaPickerLauncher.launch(
-                            PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                            )
-                        )
-                    },
-                    onOpenDraftsTab = { selectedBottomTab = 0 },
-                    onShowMessage = { msg ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(msg)
+            when (selectedBottomTab) {
+                1 -> {
+                    TemplatesScreen(
+                        onNavigateToEditor = onNavigateToEditor,
+                        onShowMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg)
+                            }
                         }
-                    }
-                )
-            } else {
+                    )
+                }
+                3 -> {
+                    InboxScreen(
+                        viewModel = inboxViewModel
+                    )
+                }
+                4 -> {
+                    MeScreen(
+                        onCreateNewProject = {
+                            multipleMediaPickerLauncher.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                )
+                            )
+                        },
+                        onOpenDraftsTab = { selectedBottomTab = 0 },
+                        onShowMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        }
+                    )
+                }
+                else -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                 ) {
                     HomeHeader(
+                        userProfile = authProfile,
+                        avatarUriOverride = effectiveAvatarUri,
+                        onAvatarClick = { selectedBottomTab = 4 },
                         onProClick = {
                             scope.launch {
                                 snackbarHostState.showSnackbar("Todos os recursos de edição já estão liberados.")
@@ -158,7 +207,19 @@ fun HomeScreen(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    TranscribeVideoBanner(
+                        onClick = onNavigateToTranscribe
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    VideoToAudioBanner(
+                        onClick = onNavigateToAudioConvert
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     QuickToolsGrid(
                         onToolClick = {
@@ -170,11 +231,27 @@ fun HomeScreen(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     RecentProjectsList(
                         projects = projects,
-                        onProjectClick = { projectId -> onNavigateToEditor(projectId) },
+                        selectedProjectIds = selectedProjectIds,
+                        onProjectClick = { projectId ->
+                            if (isSelectionMode) {
+                                selectedProjectIds = if (selectedProjectIds.contains(projectId)) {
+                                    selectedProjectIds - projectId
+                                } else {
+                                    selectedProjectIds + projectId
+                                }
+                            } else {
+                                onNavigateToEditor(projectId)
+                            }
+                        },
+                        onProjectLongClick = { projectId ->
+                            if (!isSelectionMode) {
+                                selectedProjectIds = selectedProjectIds + projectId
+                            }
+                        },
                         onRenameProject = { project -> projectToRename = project },
                         onDuplicateProject = { projectId -> viewModel.duplicateProject(projectId) },
                         onDeleteProject = { projectId -> viewModel.deleteProject(projectId) }
@@ -182,6 +259,7 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(20.dp))
                 }
+            }
             }
         }
     }

@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.fpagency.fpedit.core.auth.AuthRepository
+import br.com.fpagency.fpedit.core.auth.AuthState
+import br.com.fpagency.fpedit.core.auth.UserProfile
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
@@ -21,6 +24,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -31,8 +36,33 @@ class HomeViewModel @Inject constructor(
     private val projectRepository: ProjectRepository,
     private val mediaInspector: MediaInspector,
     @param:ApplicationContext private val context: Context,
-    private val userPreferencesRepository: UserPreferencesRepository
+    private val userPreferencesRepository: UserPreferencesRepository,
+    authRepository: AuthRepository
 ) : ViewModel() {
+
+    val authProfile: StateFlow<UserProfile?> = authRepository.authState
+        .map { state -> (state as? AuthState.Authenticated)?.profile }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = (authRepository.authState.value as? AuthState.Authenticated)?.profile
+        )
+
+    val localAvatarUri: StateFlow<String?> = userPreferencesRepository.userPreferences
+        .map { it.avatarUri }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = null
+        )
+
+    val effectiveAvatarUri: StateFlow<String?> = combine(authProfile, localAvatarUri) { profile, local ->
+        profile?.effectivePhotoUrl ?: local
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = (authRepository.authState.value as? AuthState.Authenticated)?.profile?.effectivePhotoUrl
+    )
 
     val projects: StateFlow<List<Project>> = projectRepository.getAllProjects()
         .stateIn(
@@ -153,6 +183,14 @@ class HomeViewModel @Inject constructor(
     fun renameProject(projectId: String, newName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             projectRepository.renameProject(projectId, newName)
+        }
+    }
+
+    fun deleteProjects(projectIds: List<String>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            projectIds.forEach { projectId ->
+                projectRepository.deleteProject(projectId)
+            }
         }
     }
 

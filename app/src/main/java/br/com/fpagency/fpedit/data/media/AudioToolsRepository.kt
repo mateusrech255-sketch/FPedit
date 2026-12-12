@@ -284,12 +284,12 @@ class AudioToolsRepository @Inject constructor(
         val playbackSpeed: Float
     )
 
-    private fun buildCapCutSubtitleClips(
+    fun buildCapCutSubtitleClips(
         segments: List<TranscribedSegment>,
         timelineStartUs: Long,
         playbackSpeed: Float,
-        template: CaptionTemplate,
-        dynamicWordHighlight: Boolean
+        template: CaptionTemplate = CaptionTemplateCatalog.findById("hormozi_yellow"),
+        dynamicWordHighlight: Boolean = true
     ): List<SubtitleClip> {
         val speed = playbackSpeed.coerceAtLeast(0.1f)
         val allWords = mutableListOf<TranscribedWord>()

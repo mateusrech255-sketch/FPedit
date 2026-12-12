@@ -1,35 +1,103 @@
 package br.com.fpagency.fpedit.core.navigation
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import br.com.fpagency.fpedit.core.auth.AuthState
+import br.com.fpagency.fpedit.feature.audioconvert.AudioConvertScreen
+import br.com.fpagency.fpedit.feature.auth.LoginScreen
 import br.com.fpagency.fpedit.feature.editor.EditorScreen
 import br.com.fpagency.fpedit.feature.export.ExportScreen
 import br.com.fpagency.fpedit.feature.home.HomeScreen
 import br.com.fpagency.fpedit.feature.home.HomeViewModel
+import br.com.fpagency.fpedit.feature.transcribe.TranscribeScreen
 
 @Composable
-fun FPEditNavigation() {
-    val backStack = rememberNavBackStack(HomeRoute)
+fun FPEditNavigation(
+    authSessionViewModel: AuthSessionViewModel = hiltViewModel()
+) {
+    val authState by authSessionViewModel.authState.collectAsStateWithLifecycle()
+
+    if (authState is AuthState.Loading) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        }
+        return
+    }
+
+    val backStack = rememberNavBackStack(
+        if (authState is AuthState.Authenticated) HomeRoute else LoginRoute
+    )
+
+    LaunchedEffect(authState) {
+        when (authState) {
+            is AuthState.Authenticated -> {
+                if (backStack.contains(LoginRoute) || backStack.isEmpty()) {
+                    backStack.clear()
+                    backStack.add(HomeRoute)
+                }
+            }
+            is AuthState.Unauthenticated -> {
+                if (backStack.size != 1 || backStack.firstOrNull() != LoginRoute) {
+                    backStack.clear()
+                    backStack.add(LoginRoute)
+                }
+            }
+            AuthState.Loading -> Unit
+        }
+    }
 
     NavDisplay(
         backStack = backStack,
-        onBack = { backStack.removeLastOrNull() },
+        onBack = {
+            if (backStack.size > 1) {
+                backStack.removeLastOrNull()
+            }
+        },
+        transitionSpec = {
+            fadeIn() togetherWith fadeOut()
+        },
+        popTransitionSpec = {
+            fadeIn() togetherWith fadeOut()
+        },
         entryProvider = { key ->
             when (key) {
+                is LoginRoute -> NavEntry(key) {
+                    LoginScreen()
+                }
+
                 is HomeRoute -> NavEntry(key) {
                     val viewModel = hiltViewModel<HomeViewModel>()
                     HomeScreen(
                         viewModel = viewModel,
                         onNavigateToEditor = { projectId ->
                             backStack.add(EditorRoute(projectId))
+                        },
+                        onNavigateToTranscribe = {
+                            backStack.add(TranscribeRoute)
+                        },
+                        onNavigateToAudioConvert = {
+                            backStack.add(AudioConvertRoute)
                         }
                     )
                 }
@@ -47,7 +115,22 @@ fun FPEditNavigation() {
                 is ExportRoute -> NavEntry(key) {
                     ExportScreen(
                         projectId = key.projectId,
-                        onNavigateBack = { backStack.removeLast() }
+                        onNavigateBack = { backStack.removeLastOrNull() }
+                    )
+                }
+
+                is TranscribeRoute -> NavEntry(key) {
+                    TranscribeScreen(
+                        onNavigateBack = { backStack.removeLastOrNull() },
+                        onNavigateToEditor = { projectId ->
+                            backStack.add(EditorRoute(projectId))
+                        }
+                    )
+                }
+
+                is AudioConvertRoute -> NavEntry(key) {
+                    AudioConvertScreen(
+                        onNavigateBack = { backStack.removeLastOrNull() }
                     )
                 }
 
