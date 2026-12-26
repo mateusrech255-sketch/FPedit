@@ -24,5 +24,6 @@ data class TemplatesUiState(
     val selectedCategory: String = TemplateCategories.ALL,
     val selectedTemplateForPreview: VideoTemplate? = null,
     val pendingTemplateAfterAd: VideoTemplate? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val currentUserId: String? = null
 )

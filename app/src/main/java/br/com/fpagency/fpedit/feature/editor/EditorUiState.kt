@@ -20,5 +20,8 @@ data class EditorUiState(
     val isGeneratingSubtitles: Boolean = false,
     val subtitleGenerationStatus: String? = null,
     val autoCaptionConfig: AutoCaptionConfig = AutoCaptionConfig(),
+    val isProcessingClipTool: Boolean = false,
+    val processingToolTitle: String? = null,
+    val processingToolProgress: Float? = null,
     val feedbackMessage: String? = null,
 )

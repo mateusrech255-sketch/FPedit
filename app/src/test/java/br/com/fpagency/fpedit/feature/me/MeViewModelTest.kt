@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import br.com.fpagency.fpedit.core.auth.AuthRepository
 import br.com.fpagency.fpedit.core.auth.AuthState
 import br.com.fpagency.fpedit.core.auth.UserProfile
+import br.com.fpagency.fpedit.core.hardware.HardwareAccelerationManager
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
@@ -39,6 +40,7 @@ class MeViewModelTest {
     private val projectRepository: ProjectRepository = mockk(relaxed = true)
     private val thumbnailRepository: ThumbnailRepository = mockk(relaxed = true)
     private val authRepository: AuthRepository = mockk(relaxed = true)
+    private val hardwareAccelerationManager: HardwareAccelerationManager = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
     private val packageManager: PackageManager = mockk(relaxed = true)
     private val authStateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
@@ -74,7 +76,7 @@ class MeViewModelTest {
             UserProfile(uid = "u1", email = "felipe@fpagency.com.br", displayName = "Felipe FP")
         )
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, hardwareAccelerationManager, context)
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.uiState.collect {}
         }
@@ -95,7 +97,7 @@ class MeViewModelTest {
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { userPreferencesRepository.clearCache() } returns 0L
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, hardwareAccelerationManager, context)
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.uiState.collect {}
         }
@@ -114,7 +116,7 @@ class MeViewModelTest {
         every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, hardwareAccelerationManager, context)
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.uiState.collect {}
         }
@@ -142,7 +144,7 @@ class MeViewModelTest {
         every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
 
-        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, context)
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, hardwareAccelerationManager, context)
         viewModel.signOut()
 
         coVerify(exactly = 1) { authRepository.signOut() }

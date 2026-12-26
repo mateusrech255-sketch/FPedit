@@ -11,6 +11,7 @@ enum class TrackType {
 sealed interface Clip {
     val id: String
     val startPositionUs: Long
+    val linkGroupId: String?
 }
 
 @Serializable
@@ -64,8 +65,37 @@ data class VideoClip(
     val canvasScale: Float = 1.0f,
     val canvasOffsetX: Float = 0.5f,
     val canvasOffsetY: Float = 0.5f,
-    val adjustments: ImageAdjustments = ImageAdjustments()
+    val canvasRotation: Float = 0.0f,
+    val opacity: Float = 1.0f,
+    val adjustments: ImageAdjustments = ImageAdjustments(),
+    val crop: VideoCrop = VideoCrop(),
+    val sourceWidth: Int = 0,
+    val sourceHeight: Int = 0,
+    val keyframes: List<ClipKeyframe> = emptyList(),
+    override val linkGroupId: String? = null,
+    val isReversed: Boolean = false,
+    val originalSourceUri: String? = null,
+    val originalSourceStartUs: Long? = null,
+    val originalSourceEndUs: Long? = null,
+    val reversedSourceUri: String? = null,
+    val isFreezeFrame: Boolean = false,
+    val mask: ClipMask = ClipMask(),
+    val audioEnhancement: AudioEnhancementSettings = AudioEnhancementSettings(),
+    val stabilization: ClipStabilization = ClipStabilization(),
+    val cameraTracking: CameraTrackingConfig = CameraTrackingConfig(),
+    val backgroundRemoval: BackgroundRemovalConfig = BackgroundRemovalConfig(),
+    val beatMarkers: List<BeatMarker> = emptyList(),
+    val isMirrored: Boolean = false,
+    val animation: ClipAnimationConfig = ClipAnimationConfig()
 ) : Clip
+
+fun VideoClip.displayAspectRatioOrNull(): Float? {
+    if (sourceWidth <= 0 || sourceHeight <= 0) return null
+    val swap = !isImage && (rotation == 90 || rotation == 270)
+    val w = if (swap) sourceHeight else sourceWidth
+    val h = if (swap) sourceWidth else sourceHeight
+    return (w.toFloat() / h.toFloat()).coerceIn(0.1f, 10f)
+}
 
 @Serializable
 data class AudioClip(
@@ -80,7 +110,10 @@ data class AudioClip(
     val title: String = "",
     val category: String = "music",
     val isMuted: Boolean = false,
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    override val linkGroupId: String? = null,
+    val audioEnhancement: AudioEnhancementSettings = AudioEnhancementSettings(),
+    val beatMarkers: List<BeatMarker> = emptyList()
 ) : Clip
 
 @Serializable
@@ -95,7 +128,13 @@ data class TextOverlay(
     val positionY: Float,
     val animation: String?,
     val fontFamily: String = "sans",
-    val backgroundColor: String? = null
+    val backgroundColor: String? = null,
+    val isPersistent: Boolean = false,
+    val scale: Float = 1.0f,
+    val rotation: Float = 0.0f,
+    val opacity: Float = 1.0f,
+    val keyframes: List<ClipKeyframe> = emptyList(),
+    override val linkGroupId: String? = null
 ) : Clip
 
 @Serializable
@@ -110,10 +149,24 @@ data class OverlayClip(
     val positionX: Float = 0.72f,
     val positionY: Float = 0.28f,
     val scale: Float = 0.35f,
+    val rotation: Float = 0.0f,
     val opacity: Float = 1.0f,
     val volume: Float = 1.0f,
     val isMuted: Boolean = true,
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    val keyframes: List<ClipKeyframe> = emptyList(),
+    override val linkGroupId: String? = null,
+    val isReversed: Boolean = false,
+    val originalSourceUri: String? = null,
+    val originalSourceStartUs: Long? = null,
+    val originalSourceEndUs: Long? = null,
+    val reversedSourceUri: String? = null,
+    val isFreezeFrame: Boolean = false,
+    val mask: ClipMask = ClipMask(),
+    val audioEnhancement: AudioEnhancementSettings = AudioEnhancementSettings(),
+    val backgroundRemoval: BackgroundRemovalConfig = BackgroundRemovalConfig(),
+    val isMirrored: Boolean = false,
+    val animation: ClipAnimationConfig = ClipAnimationConfig()
 ) : Clip
 
 @Serializable
@@ -139,7 +192,8 @@ data class SubtitleClip(
     val highlightColor: String = "#FFE600",
     val animation: String = "none",
     val strokeColor: String? = "#FF000000",
-    val words: List<SubtitleWord> = emptyList()
+    val words: List<SubtitleWord> = emptyList(),
+    override val linkGroupId: String? = null
 ) : Clip
 
 enum class CaptionSourceType(val label: String) {
@@ -567,3 +621,139 @@ data class ExportSettings(
     val opticalFlowEnabled: Boolean,
     val canvasBackground: CanvasBackground = CanvasBackground()
 )
+
+data class CropAspectRatioPreset(
+    val id: String,
+    val label: String,
+    val aspectRatio: Float?
+)
+
+object CropAspectRatioCatalog {
+    val presets: List<CropAspectRatioPreset> = listOf(
+        CropAspectRatioPreset(id = "custom", label = "Personalizar", aspectRatio = null),
+        CropAspectRatioPreset(id = "9:16", label = "9:16", aspectRatio = 9f / 16f),
+        CropAspectRatioPreset(id = "16:9", label = "16:9", aspectRatio = 16f / 9f),
+        CropAspectRatioPreset(id = "1:1", label = "1:1", aspectRatio = 1f),
+        CropAspectRatioPreset(id = "4:3", label = "4:3", aspectRatio = 4f / 3f),
+        CropAspectRatioPreset(id = "2:1", label = "2:1", aspectRatio = 2f),
+        CropAspectRatioPreset(id = "5.8", label = "5.8\"", aspectRatio = 9f / 19.5f),
+        CropAspectRatioPreset(id = "2.35:1", label = "2.35:1", aspectRatio = 2.35f),
+        CropAspectRatioPreset(id = "3:4", label = "3:4", aspectRatio = 3f / 4f),
+        CropAspectRatioPreset(id = "1.85:1", label = "1.85:1", aspectRatio = 1.85f)
+    )
+
+    fun findById(id: String?): CropAspectRatioPreset =
+        presets.firstOrNull { it.id == id } ?: presets.first()
+}
+
+@Serializable
+data class VideoCrop(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+    val rotationDegrees: Float = 0f,
+    val aspectPresetId: String = "custom"
+) {
+    val width: Float get() = (right - left).coerceAtLeast(MIN_CROP_SIZE)
+    val height: Float get() = (bottom - top).coerceAtLeast(MIN_CROP_SIZE)
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+
+    fun isDefault(): Boolean =
+        kotlin.math.abs(left) < 0.002f &&
+            kotlin.math.abs(top) < 0.002f &&
+            kotlin.math.abs(right - 1f) < 0.002f &&
+            kotlin.math.abs(bottom - 1f) < 0.002f &&
+            kotlin.math.abs(rotationDegrees) < 0.05f
+
+    fun normalized(): VideoCrop {
+        val l = left.coerceIn(0f, 1f - MIN_CROP_SIZE)
+        val t = top.coerceIn(0f, 1f - MIN_CROP_SIZE)
+        val r = right.coerceIn(l + MIN_CROP_SIZE, 1f)
+        val b = bottom.coerceIn(t + MIN_CROP_SIZE, 1f)
+        val rot = rotationDegrees.coerceIn(MIN_ROTATION_DEGREES, MAX_ROTATION_DEGREES)
+        return copy(
+            left = l,
+            top = t,
+            right = r,
+            bottom = b,
+            rotationDegrees = rot
+        )
+    }
+
+    /**
+     * Fator mínimo de auto-escala (>= 1f) ao girar o vídeo em [rotationDegrees]
+     * em torno do centro do vídeo para que todos os 4 cantos do retângulo de recorte
+     * permaneçam dentro do quadro rotacionado (sem cantos pretos vazios).
+     */
+    fun requiredAutoScale(sourceAspectRatio: Float): Float {
+        val safeAspect = sourceAspectRatio.coerceIn(0.1f, 10f)
+        val clampedRot = rotationDegrees.coerceIn(MIN_ROTATION_DEGREES, MAX_ROTATION_DEGREES)
+        val rotRad = Math.toRadians(clampedRot.toDouble())
+        val cosT = kotlin.math.cos(rotRad).toFloat()
+        val sinT = kotlin.math.sin(rotRad).toFloat()
+        if (kotlin.math.abs(sinT) < 1e-5f) return 1f
+
+        val halfA = safeAspect * 0.5f
+        val norm = normalized()
+        val xs = floatArrayOf((norm.left - 0.5f) * safeAspect, (norm.right - 0.5f) * safeAspect)
+        val ys = floatArrayOf(norm.top - 0.5f, norm.bottom - 0.5f)
+
+        var maxScale = 1f
+        for (qx in xs) {
+            for (qy in ys) {
+                val ux = kotlin.math.abs(qx * cosT + qy * sinT)
+                val uy = kotlin.math.abs(-qx * sinT + qy * cosT)
+                val sx = ux / halfA
+                val sy = uy / 0.5f
+                if (sx > maxScale) maxScale = sx
+                if (sy > maxScale) maxScale = sy
+            }
+        }
+        return maxScale.coerceAtLeast(1f)
+    }
+
+    fun croppedAspectRatio(sourceAspectRatio: Float): Float {
+        val safeAspect = sourceAspectRatio.coerceIn(0.1f, 10f)
+        val norm = normalized()
+        return ((norm.width / norm.height) * safeAspect).coerceIn(0.1f, 10f)
+    }
+
+    fun fittedToAspectPreset(
+        preset: CropAspectRatioPreset,
+        sourceAspectRatio: Float
+    ): VideoCrop {
+        val targetAspect = preset.aspectRatio
+            ?: return normalized().copy(aspectPresetId = preset.id)
+        val safeSource = sourceAspectRatio.coerceIn(0.1f, 10f)
+        val norm = normalized()
+        val normRatio = targetAspect / safeSource
+        val maxW: Float
+        val maxH: Float
+        if (normRatio >= 1f) {
+            maxW = 1f
+            maxH = (1f / normRatio).coerceIn(MIN_CROP_SIZE, 1f)
+        } else {
+            maxH = 1f
+            maxW = normRatio.coerceIn(MIN_CROP_SIZE, 1f)
+        }
+        val cx = norm.centerX.coerceIn(maxW * 0.5f, 1f - maxW * 0.5f)
+        val cy = norm.centerY.coerceIn(maxH * 0.5f, 1f - maxH * 0.5f)
+        val newLeft = (cx - maxW * 0.5f).coerceIn(0f, 1f - maxW)
+        val newTop = (cy - maxH * 0.5f).coerceIn(0f, 1f - maxH)
+        return copy(
+            left = newLeft,
+            top = newTop,
+            right = (newLeft + maxW).coerceAtMost(1f),
+            bottom = (newTop + maxH).coerceAtMost(1f),
+            aspectPresetId = preset.id
+        ).normalized()
+    }
+
+    companion object {
+        const val MIN_CROP_SIZE = 0.12f
+        const val MIN_ROTATION_DEGREES = -45f
+        const val MAX_ROTATION_DEGREES = 45f
+    }
+}

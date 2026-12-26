@@ -1,17 +1,23 @@
 package br.com.fpagency.fpedit.core.media
 
 import android.content.Context
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import br.com.fpagency.fpedit.data.media.CapCutAudioDspProcessor
 import br.com.fpagency.fpedit.domain.model.AudioClip
+import br.com.fpagency.fpedit.domain.model.AudioEnhancementSettings
 import br.com.fpagency.fpedit.domain.model.OverlayClip
 import br.com.fpagency.fpedit.domain.model.Project
 import br.com.fpagency.fpedit.domain.model.TimelineTrack
@@ -33,7 +39,6 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
-import kotlin.math.log10
 
 @OptIn(UnstableApi::class)
 @Singleton
@@ -62,16 +67,25 @@ class Media3PlayerControllerImpl @Inject constructor(
     override val overlayPlayer: Player?
         get() = overlayPlayerInstance
 
-    private var mainLoudnessEnhancer: LoudnessEnhancer? = null
+    private val mainDspProcessor = CapCutAudioDspProcessor()
+    private val overlayDspProcessor = CapCutAudioDspProcessor()
+    private var lastMainAppliedGain: Float = Float.NaN
+    private var lastMainEnhancement: AudioEnhancementSettings? = null
     private val audioPlayers = mutableMapOf<String, ExoPlayer>()
     private val audioSignatures = mutableMapOf<String, AudioMediaSignature>()
-    private val audioLoudnessEnhancers = mutableMapOf<String, LoudnessEnhancer>()
+    private val audioDspProcessors = mutableMapOf<String, CapCutAudioDspProcessor>()
+    private val lastAudioAppliedGains = mutableMapOf<String, Float>()
+    private val lastAudioEnhancements = mutableMapOf<String, AudioEnhancementSettings>()
 
     private var currentOverlayClipId: String? = null
     private var currentOverlaySignature: AudioMediaSignature? = null
+    private var lastOverlayAppliedGain: Float = Float.NaN
+    private var lastOverlayEnhancement: AudioEnhancementSettings? = null
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var tickerJob: Job? = null
+    private var choreographer: Choreographer? = null
+    private var choreographerCallback: Choreographer.FrameCallback? = null
 
     private val _currentPositionUs = MutableStateFlow(0L)
     override val currentPositionUs: StateFlow<Long> = _currentPositionUs.asStateFlow()
@@ -94,10 +108,6 @@ class Media3PlayerControllerImpl @Inject constructor(
     private var lastTickRealtimeNanos: Long = 0L
 
     private val playerListener = object : Player.Listener {
-        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            attachMainLoudnessEnhancer(audioSessionId)
-        }
-
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val clipId = mediaItem?.mediaId ?: return
             val clip = playableVideoClips.find { it.id == clipId } ?: return
@@ -116,17 +126,31 @@ class Media3PlayerControllerImpl @Inject constructor(
         }
     }
 
+    private fun buildExoPlayer(dspProcessor: CapCutAudioDspProcessor): ExoPlayer {
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(dspProcessor))
+                    .build()
+            }
+        }.setEnableDecoderFallback(true)
+        return ExoPlayer.Builder(context, renderersFactory).build()
+    }
+
     override fun initialize() {
         if (playerInstance == null) {
-            playerInstance = ExoPlayer.Builder(context).build().apply {
+            playerInstance = buildExoPlayer(mainDspProcessor).apply {
                 addListener(playerListener)
-                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    attachMainLoudnessEnhancer(audioSessionId)
-                }
             }
         }
         if (overlayPlayerInstance == null) {
-            overlayPlayerInstance = ExoPlayer.Builder(context).build()
+            overlayPlayerInstance = buildExoPlayer(overlayDspProcessor)
         }
     }
 
@@ -180,6 +204,12 @@ class Media3PlayerControllerImpl @Inject constructor(
         syncOverlayTrack(clampedUs, shouldPlay = _isPlaying.value)
     }
 
+    override fun setScrubbing(isScrubbing: Boolean) {
+        val params = if (isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT
+        playerInstance?.setSeekParameters(params)
+        overlayPlayerInstance?.setSeekParameters(params)
+    }
+
     override fun setMediaItems(uris: List<String>) {
         if (playerInstance == null) {
             initialize()
@@ -225,7 +255,9 @@ class Media3PlayerControllerImpl @Inject constructor(
         val activeAudioIds = audioEntries.map { it.second.id }.toSet()
         val removedAudioIds = audioPlayers.keys.filter { it !in activeAudioIds }
         removedAudioIds.forEach { id ->
-            audioLoudnessEnhancers.remove(id)?.release()
+            audioDspProcessors.remove(id)
+            lastAudioEnhancements.remove(id)
+            lastAudioAppliedGains.remove(id)
             audioPlayers.remove(id)?.release()
             audioSignatures.remove(id)
         }
@@ -283,10 +315,6 @@ class Media3PlayerControllerImpl @Inject constructor(
 
     override fun release() {
         stopTicker()
-        try {
-            mainLoudnessEnhancer?.release()
-        } catch (_: Exception) {}
-        mainLoudnessEnhancer = null
 
         playerInstance?.removeListener(playerListener)
         playerInstance?.stop()
@@ -299,10 +327,13 @@ class Media3PlayerControllerImpl @Inject constructor(
         currentOverlayClipId = null
         currentOverlaySignature = null
 
-        audioLoudnessEnhancers.values.forEach {
-            try { it.release() } catch (_: Exception) {}
-        }
-        audioLoudnessEnhancers.clear()
+        audioDspProcessors.clear()
+        lastAudioEnhancements.clear()
+        lastAudioAppliedGains.clear()
+        lastMainAppliedGain = Float.NaN
+        lastMainEnhancement = null
+        lastOverlayAppliedGain = Float.NaN
+        lastOverlayEnhancement = null
         audioPlayers.values.forEach {
             it.stop()
             it.release()
@@ -319,15 +350,41 @@ class Media3PlayerControllerImpl @Inject constructor(
     private fun startTicker() {
         stopTicker()
         lastTickRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+
+        val activeChoreographer = runCatching {
+            if (Looper.myLooper() == Looper.getMainLooper()) Choreographer.getInstance() else null
+        }.getOrNull()
+
+        if (activeChoreographer != null) {
+            choreographer = activeChoreographer
+            val callback = object : Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (!_isPlaying.value || choreographerCallback !== this) return
+                    tick()
+                    if (_isPlaying.value && choreographerCallback === this) {
+                        activeChoreographer.postFrameCallback(this)
+                    }
+                }
+            }
+            choreographerCallback = callback
+            activeChoreographer.postFrameCallback(callback)
+            return
+        }
+
         tickerJob = scope.launch {
             while (isActive && _isPlaying.value) {
                 tick()
-                delay(16L)
+                delay(8L)
             }
         }
     }
 
     private fun stopTicker() {
+        choreographerCallback?.let { cb ->
+            choreographer?.removeFrameCallback(cb)
+        }
+        choreographerCallback = null
+        choreographer = null
         tickerJob?.cancel()
         tickerJob = null
     }
@@ -436,12 +493,20 @@ class Media3PlayerControllerImpl @Inject constructor(
 
         val trackMuted = mainVideoTrack?.isMuted == true
         val trackVol = mainVideoTrack?.volume ?: 1.0f
-        val effectiveVol = if (trackMuted || clip.isMuted) 0f else (clip.volume * trackVol).coerceIn(0f, 2f)
+        val effectiveVol = if (trackMuted || clip.isMuted) 0f else (clip.volume * trackVol).coerceIn(0f, 10.0f)
 
-        applyGain(p, mainLoudnessEnhancer, effectiveVol)
+        if (lastMainAppliedGain.isNaN() ||
+            abs(lastMainAppliedGain - effectiveVol) > 0.005f ||
+            lastMainEnhancement != clip.audioEnhancement
+        ) {
+            lastMainAppliedGain = effectiveVol
+            lastMainEnhancement = clip.audioEnhancement
+            applyAudioDsp(p, mainDspProcessor, effectiveVol, clip.audioEnhancement)
+        }
     }
 
     private fun syncAudioTracks(timelinePosUs: Long, shouldPlay: Boolean) {
+        val releaseFarPlayers = audioEntries.size > MAX_CONCURRENT_AUDIO_PLAYERS
         for ((track, clip) in audioEntries) {
             val isActive = timelinePosUs >= clip.startPositionUs && timelinePosUs < clip.endPositionUs
             val muted = track.isMuted || clip.isMuted
@@ -461,8 +526,16 @@ class Media3PlayerControllerImpl @Inject constructor(
                     (remainingUs.toFloat() / clip.fadeOutUs.toFloat()).coerceIn(0f, 1f)
                 } else 1f
 
-                val effectiveGain = (clip.volume * track.volume * fadeInGain * fadeOutGain).coerceIn(0f, 2f)
-                applyGain(ap, audioLoudnessEnhancers[clip.id], effectiveGain)
+                val effectiveGain = (clip.volume * track.volume * fadeInGain * fadeOutGain).coerceIn(0f, 10.0f)
+                val prevGain = lastAudioAppliedGains[clip.id]
+                val prevEnh = lastAudioEnhancements[clip.id]
+                if (prevGain == null || abs(prevGain - effectiveGain) > 0.005f || prevEnh != clip.audioEnhancement) {
+                    lastAudioAppliedGains[clip.id] = effectiveGain
+                    lastAudioEnhancements[clip.id] = clip.audioEnhancement
+                    audioDspProcessors[clip.id]?.let { proc ->
+                        applyAudioDsp(ap, proc, effectiveGain, clip.audioEnhancement)
+                    }
+                }
 
                 val expectedMs = (((elapsedUs * speed).toLong()) / 1000L).coerceAtLeast(0L)
                 if (abs(ap.currentPosition - expectedMs) > 100L) {
@@ -474,8 +547,24 @@ class Media3PlayerControllerImpl @Inject constructor(
                     if (ap.isPlaying) ap.pause()
                 }
             } else {
-                audioPlayers[clip.id]?.let { ap ->
-                    if (ap.isPlaying) ap.pause()
+                val distanceUs = when {
+                    timelinePosUs < clip.startPositionUs -> clip.startPositionUs - timelinePosUs
+                    timelinePosUs >= clip.endPositionUs -> timelinePosUs - clip.endPositionUs
+                    else -> 0L
+                }
+                if (releaseFarPlayers && distanceUs > AUDIO_PLAYER_RELEASE_WINDOW_US) {
+                    audioDspProcessors.remove(clip.id)
+                    lastAudioEnhancements.remove(clip.id)
+                    lastAudioAppliedGains.remove(clip.id)
+                    audioPlayers.remove(clip.id)?.let { farPlayer ->
+                        farPlayer.stop()
+                        farPlayer.release()
+                    }
+                    audioSignatures.remove(clip.id)
+                } else {
+                    audioPlayers[clip.id]?.let { ap ->
+                        if (ap.isPlaying) ap.pause()
+                    }
                 }
             }
         }
@@ -488,15 +577,11 @@ class Media3PlayerControllerImpl @Inject constructor(
             return existing
         }
 
-        val player = existing ?: ExoPlayer.Builder(context).build().also { newPlayer ->
-            audioPlayers[clip.id] = newPlayer
-            newPlayer.addListener(object : Player.Listener {
-                override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                    attachAudioLoudnessEnhancer(clip.id, audioSessionId)
-                }
-            })
-            if (newPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                attachAudioLoudnessEnhancer(clip.id, newPlayer.audioSessionId)
+        val player = existing ?: run {
+            val proc = CapCutAudioDspProcessor(clip.volume, clip.audioEnhancement)
+            audioDspProcessors[clip.id] = proc
+            buildExoPlayer(proc).also { newPlayer ->
+                audioPlayers[clip.id] = newPlayer
             }
         }
 
@@ -550,8 +635,15 @@ class Media3PlayerControllerImpl @Inject constructor(
         if (abs(op.playbackParameters.speed - speed) > 0.01f) {
             op.playbackParameters = PlaybackParameters(speed)
         }
-        val effectiveVol = if (track.isMuted || clip.isMuted) 0f else (clip.volume * track.volume).coerceIn(0f, 1f)
-        op.volume = effectiveVol
+        val effectiveVol = if (track.isMuted || clip.isMuted) 0f else (clip.volume * track.volume).coerceIn(0f, 10.0f)
+        if (lastOverlayAppliedGain.isNaN() ||
+            abs(lastOverlayAppliedGain - effectiveVol) > 0.005f ||
+            lastOverlayEnhancement != clip.audioEnhancement
+        ) {
+            lastOverlayAppliedGain = effectiveVol
+            lastOverlayEnhancement = clip.audioEnhancement
+            applyAudioDsp(op, overlayDspProcessor, effectiveVol, clip.audioEnhancement)
+        }
 
         val elapsedUs = (timelinePosUs - clip.startPositionUs).coerceAtLeast(0L)
         val expectedMs = (((elapsedUs * speed).toLong()) / 1000L).coerceAtLeast(0L)
@@ -565,49 +657,27 @@ class Media3PlayerControllerImpl @Inject constructor(
         }
     }
 
-    private fun attachMainLoudnessEnhancer(sessionId: Int) {
-        if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        try {
-            mainLoudnessEnhancer?.release()
-            mainLoudnessEnhancer = LoudnessEnhancer(sessionId).apply {
-                enabled = false
-            }
-        } catch (_: Exception) {
-            mainLoudnessEnhancer = null
-        }
-    }
-
-    private fun attachAudioLoudnessEnhancer(clipId: String, sessionId: Int) {
-        if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        try {
-            audioLoudnessEnhancers.remove(clipId)?.release()
-            audioLoudnessEnhancers[clipId] = LoudnessEnhancer(sessionId).apply {
-                enabled = false
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun applyGain(player: ExoPlayer, enhancer: LoudnessEnhancer?, volume: Float) {
-        val clamped = volume.coerceIn(0f, 2.0f)
-        if (clamped <= 1.0f) {
-            player.volume = clamped
-            try {
-                enhancer?.enabled = false
-            } catch (_: Exception) {}
-        } else {
-            player.volume = 1.0f
-            try {
-                enhancer?.let {
-                    val gainMb = (2000.0 * log10(clamped.toDouble())).toInt().coerceIn(0, 1000)
-                    it.setTargetGain(gainMb)
-                    it.enabled = true
-                }
-            } catch (_: Exception) {}
-        }
+    private fun applyAudioDsp(
+        player: ExoPlayer,
+        dspProcessor: CapCutAudioDspProcessor,
+        volume: Float,
+        enhancement: AudioEnhancementSettings
+    ) {
+        val clamped = volume.coerceIn(0f, 10.0f)
+        player.volume = if (clamped <= 0.001f) 0f else 1.0f
+        dspProcessor.updateSettings(
+            volumeGain = clamped,
+            enhancement = enhancement
+        )
     }
 
     private fun parseUri(uriString: String): Uri {
         val uri = Uri.parse(uriString)
         return if (uri.scheme == null) Uri.fromFile(File(uriString)) else uri
+    }
+
+    private companion object {
+        private const val MAX_CONCURRENT_AUDIO_PLAYERS = 6
+        private const val AUDIO_PLAYER_RELEASE_WINDOW_US = 5_000_000L
     }
 }

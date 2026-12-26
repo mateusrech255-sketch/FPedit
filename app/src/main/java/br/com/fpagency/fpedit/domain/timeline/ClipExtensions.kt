@@ -29,3 +29,11 @@ fun Clip.withStartPosition(newStartUs: Long): Clip = when (this) {
     is OverlayClip -> copy(startPositionUs = newStartUs)
     is SubtitleClip -> copy(startPositionUs = newStartUs)
 }
+
+fun Clip.withLinkGroupId(groupId: String?): Clip = when (this) {
+    is VideoClip -> copy(linkGroupId = groupId)
+    is AudioClip -> copy(linkGroupId = groupId)
+    is TextOverlay -> copy(linkGroupId = groupId)
+    is OverlayClip -> copy(linkGroupId = groupId)
+    is SubtitleClip -> copy(linkGroupId = groupId)
+}

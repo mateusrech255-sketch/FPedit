@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +17,8 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.feature.legal.LegalSection
 
 @Composable
 fun MeScreen(
@@ -45,6 +49,7 @@ fun MeScreen(
     onOpenDraftsTab: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenLegalSection: (LegalSection) -> Unit = {},
     viewModel: MeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -217,29 +222,49 @@ fun MeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Versão ${uiState.appVersion}", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text("Motor de vídeo: AndroidX Media3 Transformer", fontSize = 13.sp)
+                    Text("Motor de vídeo: AndroidX Media3 Transformer (HW)", fontSize = 13.sp)
                     Text("Efeitos ao vivo: AGSL RuntimeShader & ColorMatrix", fontSize = 13.sp)
-                    Text("Legendas automáticas: Reconhecimento offline Vosk", fontSize = 13.sp)
+                    Text("IA & Visão: ML Kit On-Device + FastConformer Neural Offline", fontSize = 13.sp)
+                    if (uiState.hardwareSummary.isNotBlank()) {
+                        Text(
+                            text = uiState.hardwareSummary,
+                            fontSize = 12.sp,
+                            color = Color(0xFF00D8F5),
+                            lineHeight = 17.sp
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showAboutDialog = false }) {
                     Text("OK", color = Color(0xFF00D8F5), fontWeight = FontWeight.Bold)
                 }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showAboutDialog = false
+                        onOpenLegalSection(LegalSection.PRIVACY_POLICY)
+                    }
+                ) {
+                    Text("Termos e Privacidade", color = Color(0xFF949BB0))
+                }
             }
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
         MeTopBar(
             onSettingsActionClick = { showExportQualityDialog = true }
         )
 
-        MeProfileHeader(
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            MeProfileHeader(
             displayName = effectiveDisplayName,
             handle = prefs.handle,
             bio = prefs.bio,
@@ -350,6 +375,31 @@ fun MeScreen(
             )
         }
 
+        Spacer(modifier = Modifier.height(16.dp))
+
+        MeSettingsGroup(title = "Jurídico e Privacidade") {
+            MeNavigationSettingRow(
+                icon = Icons.Rounded.VerifiedUser,
+                title = "Política de Privacidade",
+                valueText = "LGPD",
+                onClick = { onOpenLegalSection(LegalSection.PRIVACY_POLICY) }
+            )
+            MeNavigationSettingRow(
+                icon = Icons.Rounded.Description,
+                title = "Termos de Serviço",
+                valueText = "",
+                onClick = { onOpenLegalSection(LegalSection.TERMS_OF_SERVICE) }
+            )
+            MeNavigationSettingRow(
+                icon = Icons.Rounded.Gavel,
+                title = "Aviso Legal",
+                valueText = "",
+                iconTint = Color(0xFFFFB74D),
+                onClick = { onOpenLegalSection(LegalSection.LEGAL_NOTICE) },
+                showDivider = false
+            )
+        }
+
         if (authProfile != null) {
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -357,10 +407,19 @@ fun MeScreen(
                 MeNavigationSettingRow(
                     icon = Icons.Rounded.VerifiedUser,
                     title = "Sessão Conectada",
-                    valueText = authProfile.email ?: authProfile.displayName,
+                    subtitle = authProfile.email ?: authProfile.displayName,
+                    valueText = "",
+                    statusBadgeText = "Ativa",
                     iconTint = Color(0xFF00D8F5),
                     onClick = {
-                        onShowMessage("Conectado como ${authProfile.displayName}")
+                        val details = if (!authProfile.email.isNullOrBlank() &&
+                            !authProfile.email.equals(authProfile.displayName, ignoreCase = true)
+                        ) {
+                            "${authProfile.displayName} (${authProfile.email})"
+                        } else {
+                            authProfile.displayName
+                        }
+                        onShowMessage("Conectado como $details")
                     }
                 )
                 MeNavigationSettingRow(
@@ -375,5 +434,6 @@ fun MeScreen(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+        }
     }
 }

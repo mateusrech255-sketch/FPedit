@@ -1,9 +1,13 @@
 package br.com.fpagency.fpedit.domain.timeline
 
+import br.com.fpagency.fpedit.domain.model.AudioClip
 import br.com.fpagency.fpedit.domain.model.Clip
 import br.com.fpagency.fpedit.domain.model.ExportSettings
 import br.com.fpagency.fpedit.domain.model.Project
+import br.com.fpagency.fpedit.domain.model.TextOverlay
 import br.com.fpagency.fpedit.domain.model.TimelineTrack
+import br.com.fpagency.fpedit.domain.model.TrackType
+import br.com.fpagency.fpedit.domain.model.VideoClip
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -126,6 +130,15 @@ class TimelineEngine(
             for (clip in track.clips) {
                 snapPoints.add(clip.startPositionUs)
                 snapPoints.add(clip.endPositionUs)
+                when (clip) {
+                    is VideoClip -> clip.beatMarkers.forEach { beat ->
+                        snapPoints.add(clip.startPositionUs + beat.timeOffsetUs)
+                    }
+                    is AudioClip -> clip.beatMarkers.forEach { beat ->
+                        snapPoints.add(clip.startPositionUs + beat.timeOffsetUs)
+                    }
+                    else -> Unit
+                }
             }
         }
 
@@ -167,12 +180,40 @@ class TimelineEngine(
         _canRedoState.value = historyManager.canRedo()
     }
 
+    private fun syncPersistentTextOverlays(project: Project): Project {
+        val videoDurationUs = project.tracks
+            .filter { it.type == TrackType.VIDEO }
+            .flatMap { it.clips }
+            .maxOfOrNull { it.endPositionUs } ?: 0L
+        if (videoDurationUs <= 0L) return project
+
+        var anyTrackChanged = false
+        val updatedTracks = project.tracks.map { track ->
+            if (track.type != TrackType.TEXT) return@map track
+            var trackChanged = false
+            val updatedClips = track.clips.map { clip ->
+                if (clip is TextOverlay && clip.isPersistent &&
+                    (clip.startPositionUs != 0L || clip.durationUs != videoDurationUs)
+                ) {
+                    trackChanged = true
+                    anyTrackChanged = true
+                    clip.copy(startPositionUs = 0L, durationUs = videoDurationUs)
+                } else {
+                    clip
+                }
+            }
+            if (trackChanged) track.copy(clips = updatedClips.sortedBy { it.startPositionUs }) else track
+        }
+        return if (anyTrackChanged) project.copy(tracks = updatedTracks) else project
+    }
+
     private fun updateProjectDuration(project: Project): Project {
-        val newDuration = recalculateDuration(project.tracks)
-        return if (project.durationUs != newDuration) {
-            project.copy(durationUs = newDuration, updatedAt = System.currentTimeMillis())
+        val syncedProject = syncPersistentTextOverlays(project)
+        val newDuration = recalculateDuration(syncedProject.tracks)
+        return if (syncedProject.durationUs != newDuration) {
+            syncedProject.copy(durationUs = newDuration, updatedAt = System.currentTimeMillis())
         } else {
-            project.copy(updatedAt = System.currentTimeMillis())
+            syncedProject.copy(updatedAt = System.currentTimeMillis())
         }
     }
 

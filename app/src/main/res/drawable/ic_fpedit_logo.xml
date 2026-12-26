@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Clipped Pro Studio Squircle Badge (4..104, R=24) -->
+    <group>
+        <clip-path android:pathData="M28,4 L80,4 A24,24 0 0,1 104,28 L104,80 A24,24 0 0,1 80,104 L28,104 A24,24 0 0,1 4,80 L4,28 A24,24 0 0,1 28,4 Z" />
+
+        <!-- Deep Studio Obsidian-Navy Base -->
+        <path android:pathData="M4,4 H104 V104 H4 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="100"
+                    android:endY="102"
+                    android:startX="8"
+                    android:startY="6"
+                    android:type="linear">
+                    <item
+                        android:color="#FF0F1E30"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#FF090E17"
+                        android:offset="0.52" />
+                    <item
+                        android:color="#FF05070C"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Ambient Electric Cyan-Blue Studio Spotlight -->
+        <path android:pathData="M4,4 H104 V104 H4 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:centerX="65"
+                    android:centerY="44"
+                    android:gradientRadius="58"
+                    android:type="radial">
+                    <item
+                        android:color="#4000D8F5"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#210066FF"
+                        android:offset="0.55" />
+                    <item
+                        android:color="#0005070C"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Subtle Studio Timeline Track & Playhead Axis Grid -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M4,32.7 H104 M4,54 H104 M4,75.3 H104"
+            android:strokeWidth="0.7"
+            android:strokeColor="#1200D8F5" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M64.2,4 V104"
+            android:strokeWidth="0.7"
+            android:strokeColor="#1600D8F5" />
+    </group>
+
+    <!-- Glowing Electric Cyan-to-Blue Glass Rim Border -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M28,4.8 L80,4.8 A23.2,23.2 0 0,1 103.2,28 L103.2,80 A23.2,23.2 0 0,1 80,103.2 L28,103.2 A23.2,23.2 0 0,1 4.8,80 L4.8,28 A23.2,23.2 0 0,1 28,4.8 Z"
+        android:strokeWidth="1.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="100"
+                android:endY="100"
+                android:startX="8"
+                android:startY="8"
+                android:type="linear">
+                <item
+                    android:color="#9900E5FF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#330088FF"
+                    android:offset="0.5" />
+                <item
+                    android:color="#660055EE"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- FP Play-Cut Monogram scaled optically to the 100x100 squircle -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.12"
+        android:scaleY="1.12">
+
+        <!-- Subtle Studio Elevation Shadow -->
+        <group android:translateY="1.5">
+            <path
+                android:fillColor="#3800040A"
+                android:pathData="M31.5,35.0 L47.0,35.0 A3.0,3.0 0 0,1 50.0,38.0 L50.0,39.5 A3.0,3.0 0 0,1 47.0,42.5 L36.7,42.5 A2.2,2.2 0 0,0 34.5,44.7 L34.5,70.0 A3.0,3.0 0 0,1 31.5,73.0 L30.0,73.0 A3.0,3.0 0 0,1 27.0,70.0 L27.0,39.5 A4.5,4.5 0 0,1 31.5,35.0 Z" />
+            <path
+                android:fillColor="#3800040A"
+                android:pathData="M37.9,50.8 L46.5,50.8 A3.0,3.0 0 0,1 49.5,53.8 L49.5,55.3 A3.0,3.0 0 0,1 46.5,58.3 L37.9,58.3 A1.2,1.2 0 0,1 36.7,57.1 L36.7,52.0 A1.2,1.2 0 0,1 37.9,50.8 Z" />
+            <path
+                android:fillColor="#3800040A"
+                android:pathData="M57.5,35.0 L60.8,35.0 A1.2,1.2 0 0,1 62.0,36.2 L62.0,70.0 A3.0,3.0 0 0,1 59.0,73.0 L57.5,73.0 A3.0,3.0 0 0,1 54.5,70.0 L54.5,38.0 A3.0,3.0 0 0,1 57.5,35.0 Z" />
+            <path
+                android:fillColor="#3800040A"
+                android:pathData="M65.4,35.0 L66.8,35.0 A4.5,4.5 0 0,1 69.5,35.9 L81.1,44.6 A3.0,3.0 0 0,1 81.1,49.4 L69.5,58.1 A4.5,4.5 0 0,1 66.8,59.0 L65.4,59.0 A1.2,1.2 0 0,1 64.2,57.8 L64.2,36.2 A1.2,1.2 0 0,1 65.4,35.0 Z" />
+        </group>
+
+        <!-- "F" Primary Stem + Top Bar (Studio White) -->
+        <path android:pathData="M31.5,35.0 L47.0,35.0 A3.0,3.0 0 0,1 50.0,38.0 L50.0,39.5 A3.0,3.0 0 0,1 47.0,42.5 L36.7,42.5 A2.2,2.2 0 0,0 34.5,44.7 L34.5,70.0 A3.0,3.0 0 0,1 31.5,73.0 L30.0,73.0 A3.0,3.0 0 0,1 27.0,70.0 L27.0,39.5 A4.5,4.5 0 0,1 31.5,35.0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="38"
+                    android:endY="73"
+                    android:startX="38"
+                    android:startY="35"
+                    android:type="linear">
+                    <item
+                        android:color="#FFFFFFFF"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#FFDDF6FF"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- "P" Playhead Stem (Studio White, razor-cut top-right shoulder) -->
+        <path android:pathData="M57.5,35.0 L60.8,35.0 A1.2,1.2 0 0,1 62.0,36.2 L62.0,70.0 A3.0,3.0 0 0,1 59.0,73.0 L57.5,73.0 A3.0,3.0 0 0,1 54.5,70.0 L54.5,38.0 A3.0,3.0 0 0,1 57.5,35.0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="58.25"
+                    android:endY="73"
+                    android:startX="58.25"
+                    android:startY="35"
+                    android:type="linear">
+                    <item
+                        android:color="#FFFFFFFF"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#FFDDF6FF"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- "F" Razor-Cut Middle Timeline Clip Bar (Electric Cyan-to-Blue) -->
+        <path android:pathData="M37.9,50.8 L46.5,50.8 A3.0,3.0 0 0,1 49.5,53.8 L49.5,55.3 A3.0,3.0 0 0,1 46.5,58.3 L37.9,58.3 A1.2,1.2 0 0,1 36.7,57.1 L36.7,52.0 A1.2,1.2 0 0,1 37.9,50.8 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="49.5"
+                    android:endY="58.3"
+                    android:startX="36.7"
+                    android:startY="50.8"
+                    android:type="linear">
+                    <item
+                        android:color="#FF5CF8FF"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#FF00D8F5"
+                        android:offset="0.45" />
+                    <item
+                        android:color="#FF0077FF"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- "P" Razor-Cut Video Play Bowl (Electric Cyan-to-Cobalt Gradient) -->
+        <path android:pathData="M65.4,35.0 L66.8,35.0 A4.5,4.5 0 0,1 69.5,35.9 L81.1,44.6 A3.0,3.0 0 0,1 81.1,49.4 L69.5,58.1 A4.5,4.5 0 0,1 66.8,59.0 L65.4,59.0 A1.2,1.2 0 0,1 64.2,57.8 L64.2,36.2 A1.2,1.2 0 0,1 65.4,35.0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="81.5"
+                    android:endY="59"
+                    android:startX="64.2"
+                    android:startY="35"
+                    android:type="linear">
+                    <item
+                        android:color="#FF5CF8FF"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#FF00D8F5"
+                        android:offset="0.42" />
+                    <item
+                        android:color="#FF0066FF"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

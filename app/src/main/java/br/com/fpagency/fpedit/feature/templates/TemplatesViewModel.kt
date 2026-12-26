@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.fpagency.fpedit.core.ads.AdsterraManager
+import br.com.fpagency.fpedit.core.auth.AuthRepository
+import br.com.fpagency.fpedit.core.auth.AuthState
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
@@ -43,6 +45,7 @@ class TemplatesViewModel @Inject constructor(
     private val projectRepository: ProjectRepository,
     private val mediaInspector: MediaInspector,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val authRepository: AuthRepository,
     @param:ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -57,6 +60,12 @@ class TemplatesViewModel @Inject constructor(
         viewModelScope.launch {
             templatesRepository.templatesUpdates.collect {
                 loadTemplates()
+            }
+        }
+        viewModelScope.launch {
+            authRepository.authState.collect { authState ->
+                val uid = if (authState is AuthState.Authenticated) authState.profile.uid else null
+                _uiState.update { it.copy(currentUserId = uid) }
             }
         }
     }
@@ -279,6 +288,23 @@ class TemplatesViewModel @Inject constructor(
                 item.authorName.lowercase(Locale.ROOT).contains(normalizedQuery)
 
             matchesCategory && matchesQuery
+        }
+    }
+
+    fun deleteTemplate(template: VideoTemplate) {
+        viewModelScope.launch {
+            val result = templatesRepository.deleteTemplate(template.id)
+            result.fold(
+                onSuccess = {
+                    _events.emit(TemplatesEvent.ShowMessage("Modelo excluído com sucesso."))
+                    if (_uiState.value.selectedTemplateForPreview?.id == template.id) {
+                        closePreview()
+                    }
+                },
+                onFailure = { error ->
+                    _events.emit(TemplatesEvent.ShowMessage(error.message ?: "Não foi possível excluir o modelo."))
+                }
+            )
         }
     }
 }

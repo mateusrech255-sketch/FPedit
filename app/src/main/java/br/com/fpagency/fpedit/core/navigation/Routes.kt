@@ -10,7 +10,7 @@ data object LoginRoute : NavKey
 data object HomeRoute : NavKey
 
 @Serializable
-data class EditorRoute(val projectId: String) : NavKey
+data class EditorRoute(val projectId: String, val initialTool: String? = null) : NavKey
 
 @Serializable
 data class ExportRoute(val projectId: String) : NavKey
@@ -20,3 +20,6 @@ data object TranscribeRoute : NavKey
 
 @Serializable
 data object AudioConvertRoute : NavKey
+
+@Serializable
+data class LegalRoute(val sectionKey: String = "privacy") : NavKey

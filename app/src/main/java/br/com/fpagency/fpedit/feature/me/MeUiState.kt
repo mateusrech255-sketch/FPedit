@@ -11,6 +11,7 @@ data class MeUiState(
     val cacheSizeBytes: Long = 0L,
     val cacheSizeFormatted: String = "0 B",
     val appVersion: String = "1.0",
+    val hardwareSummary: String = "",
     val isClearingCache: Boolean = false,
     val feedbackMessage: String? = null
 )

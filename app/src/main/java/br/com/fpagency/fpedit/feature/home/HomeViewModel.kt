@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import br.com.fpagency.fpedit.core.auth.AuthRepository
 import br.com.fpagency.fpedit.core.auth.AuthState
 import br.com.fpagency.fpedit.core.auth.UserProfile
+import br.com.fpagency.fpedit.data.inbox.InboxRepository
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -37,7 +39,8 @@ class HomeViewModel @Inject constructor(
     private val mediaInspector: MediaInspector,
     @param:ApplicationContext private val context: Context,
     private val userPreferencesRepository: UserPreferencesRepository,
-    authRepository: AuthRepository
+    authRepository: AuthRepository,
+    private val inboxRepository: InboxRepository
 ) : ViewModel() {
 
     val authProfile: StateFlow<UserProfile?> = authRepository.authState
@@ -46,6 +49,14 @@ class HomeViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = (authRepository.authState.value as? AuthState.Authenticated)?.profile
+        )
+
+    val hasUnreadInbox: StateFlow<Boolean> = inboxRepository.observeUnreadCount()
+        .map { count -> count > 0 }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = false
         )
 
     val localAvatarUri: StateFlow<String?> = userPreferencesRepository.userPreferences
@@ -74,7 +85,23 @@ class HomeViewModel @Inject constructor(
     private val _navigateToEditor = MutableSharedFlow<String>()
     val navigateToEditor = _navigateToEditor.asSharedFlow()
 
-    fun createNewProject(uris: List<String>) {
+    private val _navigateToEditorWithTool = MutableSharedFlow<Pair<String, String?>>()
+    val navigateToEditorWithTool = _navigateToEditorWithTool.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            authRepository.authState
+                .map { state -> (state as? AuthState.Authenticated)?.profile?.uid }
+                .distinctUntilChanged()
+                .collect { uid ->
+                    if (!uid.isNullOrBlank()) {
+                        inboxRepository.refreshAvisos()
+                    }
+                }
+        }
+    }
+
+    fun createNewProject(uris: List<String>, initialTool: String? = null) {
         viewModelScope.launch {
             val prefs = try {
                 userPreferencesRepository.getSnapshot()
@@ -115,7 +142,10 @@ class HomeViewModel @Inject constructor(
                     durationUs = durationUs,
                     playbackSpeed = 1.0f,
                     volume = 1.0f,
-                    rotation = metadata?.rotation ?: 0
+                    rotation = metadata?.rotation ?: 0,
+                    isImage = metadata?.isImage == true,
+                    sourceWidth = metadata?.width ?: 0,
+                    sourceHeight = metadata?.height ?: 0
                 )
                 videoClips.add(clip)
                 currentOffsetUs += durationUs
@@ -170,6 +200,7 @@ class HomeViewModel @Inject constructor(
                 )
             )
             projectRepository.createProject(newProject)
+            _navigateToEditorWithTool.emit(projectId to initialTool)
             _navigateToEditor.emit(projectId)
         }
     }

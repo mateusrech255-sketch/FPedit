@@ -24,11 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -39,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,18 +62,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditTheme
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
 import br.com.fpagency.fpedit.domain.model.AudioClip
 import br.com.fpagency.fpedit.domain.model.Clip
+import br.com.fpagency.fpedit.domain.model.KeyframeInterpolator
 import br.com.fpagency.fpedit.domain.model.OverlayClip
 import br.com.fpagency.fpedit.domain.model.SubtitleClip
 import br.com.fpagency.fpedit.domain.model.TextOverlay
 import br.com.fpagency.fpedit.domain.model.TimelineTrack
 import br.com.fpagency.fpedit.domain.model.TrackType
 import br.com.fpagency.fpedit.domain.model.VideoClip
+import br.com.fpagency.fpedit.domain.model.clipKeyframes
 import br.com.fpagency.fpedit.domain.timeline.durationUs
 import br.com.fpagency.fpedit.domain.timeline.endPositionUs
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -82,6 +91,8 @@ import kotlin.math.ceil
 fun TimelineTrackView(
     track: TimelineTrack,
     selectedClipId: String?,
+    currentPositionUs: Long = 0L,
+    playbackPositionUs: StateFlow<Long>? = null,
     zoomLevel: Float,
     pxPerUs: Float,
     startPaddingPx: Float,
@@ -93,6 +104,7 @@ fun TimelineTrackView(
     onMoveClip: (trackId: String, clipId: String, newStartUs: Long) -> Unit = { _, _, _ -> },
     onTrimClip: (trackId: String, clipId: String, newSourceStartUs: Long, newSourceEndUs: Long) -> Unit = { _, _, _, _ -> },
     onTransitionBadgeClick: (trackId: String, clipId: String) -> Unit = { _, _ -> },
+    onKeyframeClick: (trackId: String, clipId: String, timeOffsetUs: Long) -> Unit = { _, _, _ -> },
     onToggleMainVideoMute: () -> Unit = {},
     onAddMediaAtEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -227,6 +239,52 @@ fun TimelineTrackView(
                     .padding(vertical = if (track.type == TrackType.VIDEO) 4.dp else 3.dp)
                     .zIndex(if (isSelected) 1.5f else 0f)
             )
+
+            // Marcadores de losango (Quadros-Chave) isolados em sub-composable para evitar recomposição da trilha em 60Hz
+            val keyframes = clip.clipKeyframes
+            if (keyframes.isNotEmpty()) {
+                ClipKeyframeDiamondsOverlay(
+                    trackId = track.id,
+                    clip = clip,
+                    keyframes = keyframes,
+                    isClipSelected = isSelected,
+                    baseStartPx = baseStartPx,
+                    dragDeltaPx = dragDeltaPx,
+                    effectiveStartPx = effectiveStartPx,
+                    effectiveWidthPx = effectiveWidthPx,
+                    pxPerUs = pxPerUs,
+                    fallbackPositionUs = currentPositionUs,
+                    playbackPositionUs = playbackPositionUs,
+                    onKeyframeClick = onKeyframeClick,
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+            }
+
+            // Marcadores de Ritmo (Beats) estilo CapCut (pontos amarelos clicáveis)
+            val beats = when (clip) {
+                is VideoClip -> clip.beatMarkers
+                is AudioClip -> clip.beatMarkers
+                else -> emptyList()
+            }
+            if (beats.isNotEmpty()) {
+                beats.forEach { beat ->
+                    val beatX = baseStartPx + dragDeltaPx + (beat.timeOffsetUs * pxPerUs)
+                    if (beatX >= effectiveStartPx - 3f && beatX <= effectiveStartPx + effectiveWidthPx + 3f) {
+                        val beatDp = with(density) { beatX.toDp() } - 4.dp
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .offset(x = beatDp, y = (-6).dp)
+                                .size(8.dp)
+                                .zIndex(2.5f)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(Color(0xFFFFD600))
+                                .border(0.8.dp, Color(0xFF0A0B0E), androidx.compose.foundation.shape.CircleShape)
+                                .clickable { onKeyframeClick(track.id, clip.id, beat.timeOffsetUs) }
+                        )
+                    }
+                }
+            }
         }
 
         // Botões de Transição [|] entre clipes adjacentes de vídeo + botão "+" no final da trilha
@@ -287,6 +345,48 @@ fun TimelineTrackView(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClipKeyframeDiamondsOverlay(
+    trackId: String,
+    clip: Clip,
+    keyframes: List<br.com.fpagency.fpedit.domain.model.ClipKeyframe>,
+    isClipSelected: Boolean,
+    baseStartPx: Float,
+    dragDeltaPx: Float,
+    effectiveStartPx: Float,
+    effectiveWidthPx: Float,
+    pxPerUs: Float,
+    fallbackPositionUs: Long,
+    playbackPositionUs: StateFlow<Long>?,
+    onKeyframeClick: (trackId: String, clipId: String, timeOffsetUs: Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val livePosUs by if (playbackPositionUs != null) {
+        playbackPositionUs.collectAsStateWithLifecycle()
+    } else {
+        rememberUpdatedState(fallbackPositionUs)
+    }
+    val clipLocalPlayheadUs = livePosUs - clip.startPositionUs
+    val activeNearKfId = KeyframeInterpolator.findKeyframeNear(keyframes, clipLocalPlayheadUs)?.id
+    val insideClip = livePosUs >= clip.startPositionUs && livePosUs <= clip.endPositionUs
+
+    keyframes.forEach { kf ->
+        val kfXpx = baseStartPx + dragDeltaPx + (kf.timeOffsetUs * pxPerUs)
+        if (kfXpx >= effectiveStartPx - 4f && kfXpx <= effectiveStartPx + effectiveWidthPx + 4f) {
+            val kfDp = with(density) { kfXpx.toDp() } - 10.dp
+            KeyframeDiamondMarker(
+                isActive = kf.id == activeNearKfId && insideClip,
+                isClipSelected = isClipSelected,
+                onClick = { onKeyframeClick(trackId, clip.id, kf.timeOffsetUs) },
+                modifier = modifier
+                    .offset(x = kfDp)
+                    .zIndex(2.4f)
+            )
         }
     }
 }
@@ -557,6 +657,39 @@ private fun VideoClipContent(
                         )
                     }
                 }
+
+                if (clipWidthDp >= 64.dp && clip.isFreezeFrame) {
+                    Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFF00D8F5).copy(alpha = 0.85f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.AcUnit,
+                            contentDescription = "Congelado",
+                            tint = Color(0xFF090B0D),
+                            modifier = Modifier.padding(2.dp).size(10.dp)
+                        )
+                    }
+                }
+
+                if (clipWidthDp >= 64.dp && clip.isReversed) {
+                    Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFF00D8F5).copy(alpha = 0.85f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Replay,
+                            contentDescription = "Reverso",
+                            tint = Color(0xFF090B0D),
+                            modifier = Modifier.padding(2.dp).size(10.dp)
+                        )
+                    }
+                }
+
+                if (clipWidthDp >= 64.dp && clip.linkGroupId != null) {
+                    Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.65f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = "Vinculado",
+                            tint = Color(0xFF00D8F5),
+                            modifier = Modifier.padding(2.dp).size(10.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -679,9 +812,9 @@ private fun TextClipContent(
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Icon(
-            imageVector = Icons.Rounded.TextFields,
+            imageVector = if (clip.isPersistent) Icons.Rounded.AllInclusive else Icons.Rounded.TextFields,
             contentDescription = null,
-            tint = Color(0xFFFFA086),
+            tint = if (clip.isPersistent) Color(0xFF00D8F5) else Color(0xFFFFA086),
             modifier = Modifier.size(12.dp)
         )
         Text(

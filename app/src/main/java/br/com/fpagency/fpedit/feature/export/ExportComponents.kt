@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,11 +32,19 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,7 +115,7 @@ fun ExportTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .height(52.dp)
+                .heightIn(min = 52.dp)
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically
@@ -201,7 +210,7 @@ fun ResolutionSelector(
 }
 
 /**
- * FrameRateSelector: Chips para 24, 25, 30, 50, 60 FPS.
+ * FrameRateSelector: Chips para 24, 25, 30, 50, 60, 90, 120, 144 FPS.
  */
 @Composable
 fun FrameRateSelector(
@@ -209,7 +218,7 @@ fun FrameRateSelector(
     onFrameRateSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val frameRates = listOf(24, 25, 30, 50, 60)
+    val frameRates = listOf(24, 25, 30, 50, 60, 90, 120, 144)
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -729,7 +738,10 @@ fun ExportSuccessDialog(
     onBackToEditor: () -> Unit,
     onOpenVideo: (String) -> Unit,
     onPublishAsTemplate: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    qualitySummary: String = "Salvo na Galeria",
+    onShareToApp: (targetPackage: String?) -> Unit = {},
+    onNavigateHome: () -> Unit = {}
 ) {
     val isPublished = publishState is PublishTemplateState.Success
 
@@ -740,30 +752,112 @@ fun ExportSuccessDialog(
         titleContentColor = Color.White,
         textContentColor = Color(0xFFB3B8C8),
         icon = {
-            Icon(
-                imageVector = Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = Color(0xFF2EE59D),
-                modifier = Modifier.size(54.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF2EE59D).copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = Color(0xFF2EE59D),
+                    modifier = Modifier.size(38.dp)
+                )
+            }
         },
         title = {
             Text(
-                text = "Exportação Concluída!",
-                fontWeight = FontWeight.Bold,
+                text = "Vídeo Pronto!",
+                fontWeight = FontWeight.ExtraBold,
                 textAlign = TextAlign.Center
             )
         },
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "O seu vídeo foi renderizado e salvo na galeria com sucesso.",
-                    textAlign = TextAlign.Center,
-                    fontSize = 13.5.sp
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF1B2030)
+                ) {
+                    Text(
+                        text = qualitySummary,
+                        color = StudioCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+
+                // Launchpad Social 1-Toque
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Compartilhar agora",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val targets = listOf(
+                            Triple("TikTok", "com.zhiliaoapp.musically", Color(0xFFFE2C55)),
+                            Triple("Reels", "com.instagram.android", Color(0xFFE1306C)),
+                            Triple("Shorts", "com.google.android.youtube", Color(0xFFFF0033)),
+                            Triple("Kwai", "com.kwai.video", Color(0xFFFF7A00)),
+                            Triple("WhatsApp", "com.whatsapp", Color(0xFF25D366)),
+                            Triple("Mais", null, StudioCyan)
+                        )
+                        targets.forEach { (label, pkg, color) ->
+                            val icon = when (label) {
+                                "TikTok" -> Icons.Rounded.MusicNote
+                                "Reels" -> Icons.Rounded.VideoLibrary
+                                "Shorts" -> Icons.Rounded.PlayArrow
+                                "Kwai" -> Icons.Rounded.SlowMotionVideo
+                                "WhatsApp" -> Icons.Rounded.ChatBubbleOutline
+                                else -> Icons.Rounded.Share
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onShareToApp(pkg) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(color.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = color,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = label,
+                                    color = Color(0xFFD0D5E2),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -781,13 +875,13 @@ fun ExportSuccessDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (isPublished) Color(0xFF2EE59D).copy(alpha = 0.16f)
@@ -803,7 +897,7 @@ fun ExportSuccessDialog(
                                 },
                                 contentDescription = null,
                                 tint = if (isPublished) Color(0xFF2EE59D) else StudioCyan,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -814,7 +908,7 @@ fun ExportSuccessDialog(
                                     "Publicar como Modelo"
                                 },
                                 color = Color.White,
-                                fontSize = 13.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -824,7 +918,7 @@ fun ExportSuccessDialog(
                                     "Compartilhe na aba Modelos e no site"
                                 },
                                 color = Color(0xFF9FB0C4),
-                                fontSize = 11.5.sp
+                                fontSize = 11.sp
                             )
                         }
                         if (!isPublished) {
@@ -835,6 +929,20 @@ fun ExportSuccessDialog(
                             )
                         }
                     }
+                }
+
+                TextButton(
+                    onClick = onNavigateHome,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = null,
+                        tint = Color(0xFFB3B8C8),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Ir para o Início", color = Color(0xFFB3B8C8), fontSize = 12.5.sp)
                 }
             }
         },

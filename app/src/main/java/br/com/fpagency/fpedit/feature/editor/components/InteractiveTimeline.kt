@@ -46,27 +46,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditTheme
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
+import br.com.fpagency.fpedit.domain.model.AudioClip
 import br.com.fpagency.fpedit.domain.model.Project
 import br.com.fpagency.fpedit.domain.model.TrackType
+import br.com.fpagency.fpedit.domain.model.VideoClip
+import br.com.fpagency.fpedit.domain.timeline.endPositionUs
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 
@@ -83,14 +93,17 @@ fun InteractiveTimeline(
     selectedClipId: String?,
     zoomLevel: Float,
     thumbnailRepository: ThumbnailRepository?,
+    playbackPositionUs: StateFlow<Long>? = null,
     onSeek: (Long) -> Unit,
     onScrubStart: () -> Unit = {},
+    onScrubEnd: () -> Unit = {},
     onSelectClip: (trackId: String?, clipId: String?) -> Unit,
     onMoveClip: (trackId: String, clipId: String, newStartUs: Long) -> Unit = { _, _, _ -> },
     onTrimClip: (trackId: String, clipId: String, newSourceStartUs: Long, newSourceEndUs: Long) -> Unit = { _, _, _, _ -> },
     onAddMedia: () -> Unit,
     onZoomChange: (Float) -> Unit,
     onTransitionBadgeClick: (trackId: String, clipId: String) -> Unit = { _, _ -> },
+    onKeyframeClick: (trackId: String, clipId: String, timeOffsetUs: Long) -> Unit = { _, _, _ -> },
     onToggleMainVideoMute: () -> Unit = {},
     onQuickAddAudio: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -152,19 +165,55 @@ fun InteractiveTimeline(
 
                 val latestOnSeek by rememberUpdatedState(onSeek)
                 val latestOnScrubStart by rememberUpdatedState(onScrubStart)
-                val latestCurrentPosUs by rememberUpdatedState(currentPositionUs)
+                val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+                var latestLivePosUs by remember { mutableLongStateOf(currentPositionUs) }
+                if (playbackPositionUs == null) {
+                    latestLivePosUs = currentPositionUs
+                }
                 var wasUserScrolling by remember { mutableStateOf(false) }
 
-                // Sincronização do scroll com a posição atual (Media Player / Zoom -> ScrollState)
-                val targetScrollPx = (currentPositionUs * pxPerUs).toInt()
-                LaunchedEffect(targetScrollPx, pxPerUs) {
-                    if (!horizontalScrollState.isScrollInProgress && abs(horizontalScrollState.value - targetScrollPx) > 2) {
-                        horizontalScrollState.scrollTo(targetScrollPx.coerceIn(0, horizontalScrollState.maxValue))
+                // Sincroniza o scroll sem recompor toda a timeline durante playback 60Hz
+                LaunchedEffect(playbackPositionUs, pxPerUs) {
+                    val flow = playbackPositionUs ?: return@LaunchedEffect
+                    flow.collect { posUs ->
+                        latestLivePosUs = posUs
+                        if (!horizontalScrollState.isScrollInProgress) {
+                            val targetScrollPx = (posUs * pxPerUs).toInt()
+                            if (abs(horizontalScrollState.value - targetScrollPx) > 2) {
+                                horizontalScrollState.scrollTo(targetScrollPx.coerceIn(0, horizontalScrollState.maxValue))
+                            }
+                        }
+                    }
+                }
+                if (playbackPositionUs == null) {
+                    val targetScrollPx = (currentPositionUs * pxPerUs).toInt()
+                    LaunchedEffect(targetScrollPx, pxPerUs) {
+                        if (!horizontalScrollState.isScrollInProgress && abs(horizontalScrollState.value - targetScrollPx) > 2) {
+                            horizontalScrollState.scrollTo(targetScrollPx.coerceIn(0, horizontalScrollState.maxValue))
+                        }
                     }
                 }
 
-                // Sincronização do arrasto manual da timeline -> Seek (ScrollState -> Media Player)
-                LaunchedEffect(horizontalScrollState, pxPerUs, effectiveDurationUs) {
+                // Sincronização do arrasto manual da timeline -> Seek (ScrollState -> Media Player) + Haptics nos batimentos/cortes
+                val haptic = LocalHapticFeedback.current
+                val magneticTargetsUs = remember(project.tracks) {
+                    val targets = mutableListOf<Long>()
+                    project.tracks.forEach { track ->
+                        track.clips.forEach { clip ->
+                            targets.add(clip.startPositionUs)
+                            targets.add(clip.endPositionUs)
+                            when (clip) {
+                                is VideoClip -> clip.beatMarkers.forEach { targets.add(clip.startPositionUs + it.timeOffsetUs) }
+                                is AudioClip -> clip.beatMarkers.forEach { targets.add(clip.startPositionUs + it.timeOffsetUs) }
+                                else -> Unit
+                            }
+                        }
+                    }
+                    targets.distinct()
+                }
+                LaunchedEffect(horizontalScrollState, pxPerUs, effectiveDurationUs, magneticTargetsUs) {
+                    var lastHapticTimeMs = 0L
+                    var lastScrubUs = latestLivePosUs
                     snapshotFlow { horizontalScrollState.value to horizontalScrollState.isScrollInProgress }
                         .collect { (scrollValue, isScrolling) ->
                             if (isScrolling) {
@@ -173,13 +222,25 @@ fun InteractiveTimeline(
                                     latestOnScrubStart()
                                 }
                                 val newPosUs = (scrollValue / pxPerUs).toLong().coerceIn(0L, effectiveDurationUs)
-                                if (abs(newPosUs - latestCurrentPosUs) > 5_000L) {
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                if (nowMs - lastHapticTimeMs >= 60L) {
+                                    val low = minOf(lastScrubUs, newPosUs)
+                                    val high = maxOf(lastScrubUs, newPosUs)
+                                    if (low != high && magneticTargetsUs.any { it in (low + 1)..high }) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        lastHapticTimeMs = nowMs
+                                    }
+                                }
+                                lastScrubUs = newPosUs
+                                if (abs(newPosUs - latestLivePosUs) > 5_000L) {
                                     latestOnSeek(newPosUs)
                                 }
                             } else if (wasUserScrolling) {
                                 wasUserScrolling = false
                                 val finalPosUs = (scrollValue / pxPerUs).toLong().coerceIn(0L, effectiveDurationUs)
+                                lastScrubUs = finalPosUs
                                 latestOnSeek(finalPosUs)
+                                latestOnScrubEnd()
                             }
                         }
                 }
@@ -195,7 +256,13 @@ fun InteractiveTimeline(
                 }
                 val rulerHeight = 26.dp
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .preferredFrameRate(
+                            if (wasUserScrolling) FrameRateCategory.High else FrameRateCategory.Default
+                        )
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -231,6 +298,8 @@ fun InteractiveTimeline(
                                 TimelineTrackView(
                                     track = track,
                                     selectedClipId = selectedClipId,
+                                    currentPositionUs = currentPositionUs,
+                                    playbackPositionUs = playbackPositionUs,
                                     zoomLevel = zoomLevel,
                                     pxPerUs = pxPerUs,
                                     startPaddingPx = playheadOffsetX,
@@ -242,6 +311,7 @@ fun InteractiveTimeline(
                                     onMoveClip = onMoveClip,
                                     onTrimClip = onTrimClip,
                                     onTransitionBadgeClick = onTransitionBadgeClick,
+                                    onKeyframeClick = onKeyframeClick,
                                     onToggleMainVideoMute = onToggleMainVideoMute,
                                     onAddMediaAtEnd = onAddMedia
                                 )
@@ -299,34 +369,54 @@ fun InteractiveTimeline(
                     )
 
                     // Pill discreto de tempo preciso durante scrubbing manual
-                    androidx.compose.animation.AnimatedVisibility(
+                    ScrubbingTimePill(
                         visible = wasUserScrolling,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        fallbackPositionUs = currentPositionUs,
+                        playbackPositionUs = playbackPositionUs,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 8.dp, top = 32.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xCC161820),
-                            modifier = Modifier.border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                        ) {
-                            val sec = currentPositionUs.coerceAtLeast(0L) / 1_000_000.0
-                            Text(
-                                text = String.format(Locale.ROOT, "%.2fs", sec),
-                                style = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ScrubbingTimePill(
+    visible: Boolean,
+    fallbackPositionUs: Long,
+    playbackPositionUs: StateFlow<Long>?,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier
+    ) {
+        val livePosUs by if (playbackPositionUs != null) {
+            playbackPositionUs.collectAsStateWithLifecycle()
+        } else {
+            rememberUpdatedState(fallbackPositionUs)
+        }
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xCC161820),
+            modifier = Modifier.border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+        ) {
+            val sec = livePosUs.coerceAtLeast(0L) / 1_000_000.0
+            Text(
+                text = String.format(Locale.ROOT, "%.2fs", sec),
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            )
         }
     }
 }

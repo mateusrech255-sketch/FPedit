@@ -4,10 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -15,6 +18,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.opengl.GLES20
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.text.Layout
 import android.text.Spannable
@@ -33,8 +38,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.ChannelMixingAudioProcessor
-import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
@@ -55,27 +58,44 @@ import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import androidx.media3.transformer.EncoderSelector
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import br.com.fpagency.fpedit.core.hardware.HardwareAccelerationManager
+import br.com.fpagency.fpedit.data.media.CapCutAudioDspProcessor
 import br.com.fpagency.fpedit.domain.export.ExportRepository
 import br.com.fpagency.fpedit.domain.export.ExportState
 import br.com.fpagency.fpedit.domain.model.AudioClip
+import br.com.fpagency.fpedit.domain.model.BackgroundRemovalConfig
+import br.com.fpagency.fpedit.domain.model.BackgroundRemovalMode
 import br.com.fpagency.fpedit.domain.model.CanvasBackground
 import br.com.fpagency.fpedit.domain.model.CanvasBackgroundCatalog
 import br.com.fpagency.fpedit.domain.model.CanvasBackgroundType
+import br.com.fpagency.fpedit.domain.model.ClipAnimationConfig
+import br.com.fpagency.fpedit.domain.model.ClipAnimationEvaluator
+import br.com.fpagency.fpedit.domain.model.ClipKeyframe
+import br.com.fpagency.fpedit.domain.model.ClipMask
+import br.com.fpagency.fpedit.domain.model.ClipStabilization
 import br.com.fpagency.fpedit.domain.model.ExportSettings
 import br.com.fpagency.fpedit.domain.model.ImageAdjustments
+import br.com.fpagency.fpedit.domain.model.KeyframeInterpolator
+import br.com.fpagency.fpedit.domain.model.KeyframeTransform
+import br.com.fpagency.fpedit.domain.model.MaskType
 import br.com.fpagency.fpedit.domain.model.OverlayClip
 import br.com.fpagency.fpedit.domain.model.Project
+import br.com.fpagency.fpedit.domain.model.StabilizationInterpolator
 import br.com.fpagency.fpedit.domain.model.SubtitleClip
 import br.com.fpagency.fpedit.domain.model.TextOverlay
 import br.com.fpagency.fpedit.domain.model.TrackType
 import br.com.fpagency.fpedit.domain.model.VideoClip
+import br.com.fpagency.fpedit.domain.model.VideoCrop
+import br.com.fpagency.fpedit.domain.model.VideoFxEvaluator
 import br.com.fpagency.fpedit.domain.model.effectiveBackground
 import br.com.fpagency.fpedit.domain.timeline.endPositionUs
+import br.com.fpagency.fpedit.feature.editor.components.MaskPathBuilder
 import br.com.fpagency.fpedit.feature.editor.components.createPresetBackgroundBitmap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -90,16 +110,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 @Singleton
 class Media3ExportRepositoryImpl @Inject constructor(
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val hardwareAccelerationManager: HardwareAccelerationManager
 ) : ExportRepository {
 
     @Volatile
@@ -173,10 +196,18 @@ class Media3ExportRepositoryImpl @Inject constructor(
 
         val videoEncoderSettings = VideoEncoderSettings.Builder()
             .setBitrate(bitrateBps)
+            .setEncoderPerformanceParameters(
+                VideoEncoderSettings.NO_VALUE,
+                VideoEncoderSettings.NO_VALUE
+            )
             .build()
 
         val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setVideoEncoderSelector(EncoderSelector.DEFAULT)
             .setRequestedVideoEncoderSettings(videoEncoderSettings)
+            .setEnableFallback(true)
+            .setEnableFormatFallback(true)
+            .setCodecPriority(C.PRIORITY_PROCESSING_FOREGROUND)
             .build()
 
         val transformer = withContext(Dispatchers.Main) {
@@ -248,9 +279,7 @@ class Media3ExportRepositoryImpl @Inject constructor(
             val tf = activeTransformer
             activeTransformer = null
             if (tf != null) {
-                try {
-                    tf.cancel()
-                } catch (_: Exception) {}
+                cancelTransformerSafely(tf)
             }
             dynamicOverlayHolder.get()?.disposeResources()
             if (tempFile.exists()) tempFile.delete()
@@ -261,12 +290,25 @@ class Media3ExportRepositoryImpl @Inject constructor(
         val tf = activeTransformer
         activeTransformer = null
         if (tf != null) {
-            try {
-                tf.cancel()
-            } catch (_: Exception) {}
+            cancelTransformerSafely(tf)
         }
         exportJob?.cancel()
         exportJob = null
+    }
+
+    private fun cancelTransformerSafely(transformer: Transformer) {
+        val mainLooper = Looper.getMainLooper()
+        if (mainLooper == null || Looper.myLooper() == mainLooper) {
+            try {
+                transformer.cancel()
+            } catch (_: Exception) {}
+        } else {
+            Handler(mainLooper).post {
+                try {
+                    transformer.cancel()
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     private fun validate(project: Project, settings: ExportSettings): String? {
@@ -307,6 +349,14 @@ class Media3ExportRepositoryImpl @Inject constructor(
             )
         )
 
+        if (settings.aiUpscalingEnabled) {
+            compositionVideoEffects.add(AiSuperResGlEffect())
+        }
+
+        if (settings.opticalFlowEnabled && settings.frameRate >= 48) {
+            compositionVideoEffects.add(OpticalFlowSmoothGlEffect(settings.frameRate.toFloat()))
+        }
+
         if (settings.frameRate > 0) {
             compositionVideoEffects.add(
                 SafeFrameDropGlEffect(settings.frameRate.toFloat())
@@ -333,8 +383,10 @@ class Media3ExportRepositoryImpl @Inject constructor(
         if (textOverlays.isNotEmpty() || subtitles.isNotEmpty() || piPOverlays.isNotEmpty() || transitionClips.isNotEmpty()) {
             val canvasOverlay = TimelineCanvasBitmapOverlay(
                 context = context,
+                hardwareAccelerationManager = hardwareAccelerationManager,
                 width = targetWidth,
                 height = targetHeight,
+                targetFrameRate = settings.frameRate.coerceIn(24, 144),
                 texts = textOverlays,
                 subtitles = subtitles,
                 overlays = piPOverlays,
@@ -367,10 +419,20 @@ class Media3ExportRepositoryImpl @Inject constructor(
                             sequenceBuilder.addGap(clip.startPositionUs - currentCursorUs)
                         }
 
+                        val effectiveSourceUri = if (
+                            clip.isImage &&
+                            clip.backgroundRemoval.mode == BackgroundRemovalMode.AUTO_CUTOUT &&
+                            !clip.backgroundRemoval.matteUri.isNullOrBlank()
+                        ) {
+                            clip.backgroundRemoval.matteUri
+                        } else {
+                            clip.sourceUri
+                        }
+
                         val itemBuilder = if (clip.isImage) {
                             val imageDurationMs = (clip.durationUs / 1000L).coerceAtLeast(100L)
                             val mediaItem = MediaItem.Builder()
-                                .setUri(parseUri(clip.sourceUri))
+                                .setUri(parseUri(effectiveSourceUri))
                                 .setImageDurationMs(imageDurationMs)
                                 .build()
                             EditedMediaItem.Builder(mediaItem)
@@ -381,14 +443,14 @@ class Media3ExportRepositoryImpl @Inject constructor(
                                 .setEndPositionUs(clip.sourceEndUs.coerceAtLeast(clip.sourceStartUs + 1_000L))
                                 .build()
                             val mediaItem = MediaItem.Builder()
-                                .setUri(parseUri(clip.sourceUri))
+                                .setUri(parseUri(effectiveSourceUri))
                                 .setClippingConfiguration(clippingConfig)
                                 .build()
                             EditedMediaItem.Builder(mediaItem)
                                 .setFrameRate(settings.frameRate.coerceAtLeast(24))
                         }
 
-                        val effectiveVol = if (track.isMuted || clip.isMuted) 0f else (clip.volume * track.volume).coerceIn(0f, 2f)
+                        val effectiveVol = if (track.isMuted || clip.isMuted) 0f else (clip.volume * track.volume).coerceIn(0f, 10.0f)
                         if (effectiveVol == 0f) {
                             itemBuilder.setRemoveAudio(true)
                         }
@@ -397,22 +459,60 @@ class Media3ExportRepositoryImpl @Inject constructor(
                         }
 
                         val clipVideoEffects = mutableListOf<Effect>()
-                        if (clip.rotation != 0) {
+                        if (clip.rotation != 0 || clip.isMirrored) {
                             clipVideoEffects.add(
                                 ScaleAndRotateTransformation.Builder()
+                                    .setScale(if (clip.isMirrored) -1f else 1f, 1f)
                                     .setRotationDegrees(clip.rotation.toFloat())
                                     .build()
                             )
                         }
+                        if (!clip.crop.isDefault()) {
+                            clipVideoEffects.add(VideoCropGlEffect(clip.crop))
+                        }
+                        if (!clip.isImage && clip.stabilization.isActive()) {
+                            clipVideoEffects.add(StabilizationGlEffect(clip.stabilization))
+                        }
                         buildFilterGlEffect(clip.filterId)?.let { clipVideoEffects.add(it) }
                         if (!clip.adjustments.isDefault()) {
-                            clipVideoEffects.add(ImageAdjustmentsGlEffect(clip.adjustments))
+                            clipVideoEffects.add(
+                                ImageAdjustmentsGlEffect(
+                                    adjustments = clip.adjustments,
+                                    targetFrameRate = settings.frameRate.coerceIn(24, 144)
+                                )
+                            )
+                        }
+                        if (clip.effects.any { it.isNotBlank() && it != "none" }) {
+                            clipVideoEffects.add(VideoFxGlEffect(clip.effects))
+                        }
+                        if (clip.backgroundRemoval.mode == BackgroundRemovalMode.CHROMA_KEY) {
+                            clipVideoEffects.add(ChromaKeyGlEffect(clip.backgroundRemoval))
+                        } else if (!clip.isImage &&
+                            clip.backgroundRemoval.mode == BackgroundRemovalMode.AUTO_CUTOUT &&
+                            !clip.backgroundRemoval.matteUri.isNullOrBlank()
+                        ) {
+                            clipVideoEffects.add(
+                                AlphaMatteCutoutGlEffect(
+                                    context = context,
+                                    matteUri = clip.backgroundRemoval.matteUri,
+                                    playbackSpeed = clip.playbackSpeed
+                                )
+                            )
+                        }
+                        if (clip.mask.isActive()) {
+                            clipVideoEffects.add(ClipMaskGlEffect(clip.mask))
                         }
 
                         val effectiveBg = clip.effectiveBackground(project)
                         val hasCanvasTransform = abs(clip.canvasScale - 1.0f) > 0.005f ||
                             abs(clip.canvasOffsetX - 0.5f) > 0.005f ||
-                            abs(clip.canvasOffsetY - 0.5f) > 0.005f
+                            abs(clip.canvasOffsetY - 0.5f) > 0.005f ||
+                            abs(clip.canvasRotation) > 0.05f ||
+                            clip.opacity < 0.995f ||
+                            clip.keyframes.isNotEmpty() ||
+                            clip.mask.isActive() ||
+                            clip.backgroundRemoval.isActive() ||
+                            clip.animation.isActive()
                         if (effectiveBg.type != CanvasBackgroundType.NONE || hasCanvasTransform) {
                             clipVideoEffects.add(
                                 CanvasBackgroundGlEffect(
@@ -422,14 +522,21 @@ class Media3ExportRepositoryImpl @Inject constructor(
                                     background = effectiveBg,
                                     canvasScale = clip.canvasScale,
                                     canvasOffsetX = clip.canvasOffsetX,
-                                    canvasOffsetY = clip.canvasOffsetY
+                                    canvasOffsetY = clip.canvasOffsetY,
+                                    canvasRotation = clip.canvasRotation,
+                                    opacity = clip.opacity,
+                                    keyframes = clip.keyframes,
+                                    animation = clip.animation,
+                                    clipDurationUs = clip.durationUs
                                 )
                             )
                         }
 
                         val clipAudioProcessors = mutableListOf<AudioProcessor>()
-                        if (!clip.isImage && effectiveVol > 0f && abs(effectiveVol - 1.0f) > 0.02f) {
-                            clipAudioProcessors.add(createVolumeAudioProcessor(effectiveVol))
+                        if (!clip.isImage && effectiveVol > 0f &&
+                            (abs(effectiveVol - 1.0f) > 0.02f || clip.audioEnhancement.hasActiveProcessing())
+                        ) {
+                            clipAudioProcessors.add(CapCutAudioDspProcessor(effectiveVol, clip.audioEnhancement))
                         }
 
                         itemBuilder.setEffects(Effects(clipAudioProcessors, clipVideoEffects))
@@ -474,11 +581,27 @@ class Media3ExportRepositoryImpl @Inject constructor(
                         val itemBuilder = EditedMediaItem.Builder(mediaItem)
                             .setRemoveVideo(true)
 
-                        val effectiveVol = if (track.isMuted || clip.isMuted) 0f else (clip.volume * track.volume).coerceIn(0f, 2f)
+                        val effectiveVol = if (track.isMuted || clip.isMuted) 0f else (clip.volume * track.volume).coerceIn(0f, 10.0f)
+                        val hasAudioFades = clip.fadeInUs > 0L || clip.fadeOutUs > 0L
                         if (effectiveVol == 0f) {
                             itemBuilder.setRemoveAudio(true)
-                        } else if (abs(effectiveVol - 1.0f) > 0.02f) {
-                            itemBuilder.setEffects(Effects(listOf(createVolumeAudioProcessor(effectiveVol)), emptyList()))
+                        } else if (abs(effectiveVol - 1.0f) > 0.02f || clip.audioEnhancement.hasActiveProcessing() || hasAudioFades) {
+                            val clipSpanUs = (clip.sourceEndUs - clip.sourceStartUs).coerceAtLeast(0L)
+                            val spd = if (clip.playbackSpeed > 0f) clip.playbackSpeed.coerceIn(0.25f, 4.0f) else 1f
+                            itemBuilder.setEffects(
+                                Effects(
+                                    listOf(
+                                        CapCutAudioDspProcessor(
+                                            initialVolumeGain = effectiveVol,
+                                            initialEnhancement = clip.audioEnhancement,
+                                            fadeInUs = (clip.fadeInUs * spd).toLong(),
+                                            fadeOutUs = (clip.fadeOutUs * spd).toLong(),
+                                            clipDurationUs = clipSpanUs
+                                        )
+                                    ),
+                                    emptyList()
+                                )
+                            )
                         }
 
                         if (clip.playbackSpeed > 0f && abs(clip.playbackSpeed - 1.0f) > 0.01f) {
@@ -514,9 +637,14 @@ class Media3ExportRepositoryImpl @Inject constructor(
                                 .setClippingConfiguration(clippingConfig)
                                 .build()
                             val itemBuilder = EditedMediaItem.Builder(mediaItem).setRemoveVideo(true)
-                            val vol = (clip.volume * track.volume).coerceIn(0f, 2f)
-                            if (abs(vol - 1.0f) > 0.02f) {
-                                itemBuilder.setEffects(Effects(listOf(createVolumeAudioProcessor(vol)), emptyList()))
+                            val vol = (clip.volume * track.volume).coerceIn(0f, 10.0f)
+                            if (abs(vol - 1.0f) > 0.02f || clip.audioEnhancement.hasActiveProcessing()) {
+                                itemBuilder.setEffects(
+                                    Effects(
+                                        listOf(CapCutAudioDspProcessor(vol, clip.audioEnhancement)),
+                                        emptyList()
+                                    )
+                                )
                             }
                             sequenceBuilder.addItem(itemBuilder.build())
                             currentCursorUs = clip.endPositionUs
@@ -545,17 +673,6 @@ class Media3ExportRepositoryImpl @Inject constructor(
             override fun getSpeed(timeUs: Long): Float = speed
             override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
         }
-    }
-
-    private fun createVolumeAudioProcessor(volume: Float): ChannelMixingAudioProcessor {
-        val processor = ChannelMixingAudioProcessor()
-        processor.putChannelMixingMatrix(
-            ChannelMixingMatrix(1, 1, floatArrayOf(volume))
-        )
-        processor.putChannelMixingMatrix(
-            ChannelMixingMatrix(2, 2, floatArrayOf(volume, 0f, 0f, volume))
-        )
-        return processor
     }
 
     private fun buildFilterGlEffect(filterId: String?): Effect? {
@@ -744,26 +861,50 @@ class Media3ExportRepositoryImpl @Inject constructor(
 @OptIn(UnstableApi::class)
 private class TimelineCanvasBitmapOverlay(
     private val context: Context,
+    private val hardwareAccelerationManager: HardwareAccelerationManager,
     private val width: Int,
     private val height: Int,
+    targetFrameRate: Int,
     private val texts: List<TextOverlay>,
     private val subtitles: List<SubtitleClip>,
     private val overlays: List<OverlayClip>,
     private val transitions: List<VideoClip>
 ) : BitmapOverlay() {
 
+    private val frameBucketUs: Long =
+        (1_000_000L / targetFrameRate.coerceIn(24, 144)).coerceIn(6_944L, 41_667L)
+
     private val emptyBitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
     private val renderBitmap = Bitmap.createBitmap(width.coerceAtLeast(2), height.coerceAtLeast(2), Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(renderBitmap)
+    private val resourceLock = Any()
+    @Volatile
+    private var isDisposed: Boolean = false
+    private var glHintSession: android.os.PerformanceHintManager.Session? = null
+    private var glHintInitialized: Boolean = false
 
     private val imageCache = mutableMapOf<String, Bitmap>()
     private val videoRetrievers = mutableMapOf<String, MediaMetadataRetriever>()
+    private val matteRetrievers = mutableMapOf<String, MediaMetadataRetriever>()
+    private val lastVideoFramePts = mutableMapOf<String, Long>()
+    private val lastVideoFrames = mutableMapOf<String, Bitmap>()
+    private val lastMatteFramePts = mutableMapOf<String, Long>()
+    private val lastMatteFrames = mutableMapOf<String, Bitmap>()
+    private var lastFrameSignature: String? = null
+    private var hasRenderedFrame: Boolean = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
-    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = synchronized(resourceLock) {
+        if (isDisposed) {
+            return emptyBitmap
+        }
+        if (!glHintInitialized) {
+            glHintInitialized = true
+            glHintSession = hardwareAccelerationManager.startHintSessionForCurrentThread(targetDurationMs = 16L)
+        }
         val activeTexts = texts.filter {
             presentationTimeUs >= it.startPositionUs && presentationTimeUs < it.endPositionUs
         }
@@ -781,6 +922,20 @@ private class TimelineCanvasBitmapOverlay(
         if (activeTexts.isEmpty() && activeSubs.isEmpty() && activeOverlays.isEmpty() && activeTransition == null) {
             return emptyBitmap
         }
+
+        val frameSig = buildFrameSignature(
+            presentationTimeUs = presentationTimeUs,
+            activeTexts = activeTexts,
+            activeSubs = activeSubs,
+            activeOverlays = activeOverlays,
+            activeTransition = activeTransition
+        )
+        if (hasRenderedFrame && frameSig == lastFrameSignature) {
+            // Reutiliza o Bitmap sem alterar seu generationId para evitar redraw na CPU e upload glTexImage2D na GPU
+            return renderBitmap
+        }
+        lastFrameSignature = frameSig
+        hasRenderedFrame = true
 
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
@@ -802,27 +957,98 @@ private class TimelineCanvasBitmapOverlay(
             }
         }
 
-        // 2. Picture-in-Picture Overlays
+        // 2. Picture-in-Picture Overlays (com interpolação de Keyframes, Máscara e Remoção de Fundo)
         for (overlay in activeOverlays) {
-            val bmp = loadOverlayBitmap(overlay, presentationTimeUs) ?: continue
-            val boxW = (width * overlay.scale).coerceIn(32f, width * 0.9f)
+            val rawBmp = loadOverlayBitmap(overlay, presentationTimeUs) ?: continue
+            val bmp = if (overlay.backgroundRemoval.mode == BackgroundRemovalMode.CHROMA_KEY) {
+                applyChromaKeyToBitmap(rawBmp, overlay.backgroundRemoval)
+            } else {
+                rawBmp
+            }
+            val kf = KeyframeInterpolator.evaluateOverlayClip(overlay, presentationTimeUs)
+            val localOverlayUs = (presentationTimeUs - overlay.startPositionUs).coerceAtLeast(0L)
+            val animDelta = ClipAnimationEvaluator.evaluate(overlay.animation, localOverlayUs, overlay.durationUs)
+            val boxW = (width * kf.scale * animDelta.scaleMultiplier).coerceIn(32f, width * 2.2f)
             val aspect = if (bmp.height > 0) bmp.width.toFloat() / bmp.height.toFloat() else 16f / 9f
             val boxH = boxW / aspect
-            val cx = overlay.positionX * width
-            val cy = overlay.positionY * height
+            val cx = (kf.positionX + animDelta.offsetXFraction) * width
+            val cy = (kf.positionY + animDelta.offsetYFraction) * height
             val destRect = RectF(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f)
-            paint.alpha = (overlay.opacity * 255).toInt().coerceIn(10, 255)
-            canvas.drawBitmap(bmp, null, destRect, paint)
+            val alphaInt = (kf.opacity.coerceIn(0f, 1f) * animDelta.alphaMultiplier * 255).toInt().coerceIn(0, 255)
+            if (alphaInt <= 0) {
+                if (bmp !== rawBmp) bmp.recycle()
+                continue
+            }
+
+            val videoMatteBmp = if (!overlay.isImage &&
+                overlay.backgroundRemoval.mode == BackgroundRemovalMode.AUTO_CUTOUT &&
+                !overlay.backgroundRemoval.matteUri.isNullOrBlank()
+            ) {
+                loadOverlayMatteBitmap(overlay, presentationTimeUs)
+            } else null
+
+            val needsLayer = overlay.mask.isActive() || videoMatteBmp != null
+            paint.alpha = alphaInt
+            canvas.save()
+            val totalRotation = kf.rotation + animDelta.rotationDeltaDegrees
+            if (abs(totalRotation) > 0.05f) {
+                canvas.rotate(totalRotation, cx, cy)
+            }
+            if (overlay.isMirrored) {
+                canvas.scale(-1f, 1f, cx, cy)
+            }
+            if (needsLayer) {
+                val layerId = canvas.saveLayer(destRect, null)
+                canvas.drawBitmap(bmp, null, destRect, paint)
+                if (videoMatteBmp != null) {
+                    val mattePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        colorFilter = ColorMatrixColorFilter(
+                            floatArrayOf(
+                                0f, 0f, 0f, 0f, 0f,
+                                0f, 0f, 0f, 0f, 0f,
+                                0f, 0f, 0f, 0f, 0f,
+                                0.299f, 0.587f, 0.114f, 0f, 0f
+                            )
+                        )
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                    }
+                    canvas.drawBitmap(videoMatteBmp, null, destRect, mattePaint)
+                }
+                if (overlay.mask.isActive()) {
+                    canvas.save()
+                    canvas.translate(destRect.left, destRect.top)
+                    val maskPath = MaskPathBuilder.buildAndroidMaskPath(overlay.mask, boxW, boxH)
+                    val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE
+                        if (overlay.mask.feather > 0.005f) {
+                            val blurR = (overlay.mask.feather * minOf(boxW, boxH) * 0.16f).coerceIn(1f, 64f)
+                            maskFilter = BlurMaskFilter(blurR, BlurMaskFilter.Blur.NORMAL)
+                        }
+                        xfermode = PorterDuffXfermode(
+                            if (overlay.mask.inverted) PorterDuff.Mode.DST_OUT else PorterDuff.Mode.DST_IN
+                        )
+                    }
+                    canvas.drawPath(maskPath, maskPaint)
+                    canvas.restore()
+                }
+                canvas.restoreToCount(layerId)
+            } else {
+                canvas.drawBitmap(bmp, null, destRect, paint)
+            }
+            canvas.restore()
+            if (bmp !== rawBmp) bmp.recycle()
         }
         paint.alpha = 255
 
-        // 3. Text Overlays
+        // 3. Text Overlays (com interpolação de Keyframes)
         val scaleFactor = minOf(width, height) / 360f
         for (textItem in activeTexts) {
+            val kf = KeyframeInterpolator.evaluateTextOverlay(textItem, presentationTimeUs)
             val animElapsed = (presentationTimeUs - textItem.startPositionUs).coerceAtLeast(0L)
             val animProgress = (animElapsed / 350_000f).coerceIn(0f, 1f)
-            val alphaMult = if (textItem.animation == "fade") animProgress else 1f
-            val sizeMult = if (textItem.animation == "zoom") (0.5f + 0.5f * animProgress) else 1f
+            val alphaMult = (if (textItem.animation == "fade") animProgress else 1f) * kf.opacity.coerceIn(0f, 1f)
+            if (alphaMult <= 0.005f) continue
+            val sizeMult = (if (textItem.animation == "zoom") (0.5f + 0.5f * animProgress) else 1f) * kf.scale.coerceAtLeast(0.1f)
             val slideOffsetY = if (textItem.animation == "slide") (1f - animProgress) * 40f * scaleFactor else 0f
 
             textPaint.color = parseAndroidColor(textItem.color, Color.WHITE)
@@ -843,14 +1069,21 @@ private class TimelineCanvasBitmapOverlay(
 
             val drawWidth = (0 until staticLayout.lineCount).maxOfOrNull { staticLayout.getLineWidth(it) } ?: 0f
             val drawHeight = staticLayout.height.toFloat()
-            val cx = textItem.positionX * width
-            val cy = textItem.positionY * height + slideOffsetY
+            val cx = kf.positionX * width
+            val cy = kf.positionY * height + slideOffsetY
 
             val left = cx - maxTextWidth / 2f
             val top = cy - drawHeight / 2f
 
+            canvas.save()
+            if (abs(kf.rotation) > 0.05f) {
+                canvas.rotate(kf.rotation, cx, cy)
+            }
+
             textItem.backgroundColor?.let { bgHex ->
-                bgPaint.color = parseAndroidColor(bgHex, Color.argb(153, 0, 0, 0))
+                val parsedBg = parseAndroidColor(bgHex, Color.argb(153, 0, 0, 0))
+                bgPaint.color = parsedBg
+                bgPaint.alpha = (Color.alpha(parsedBg) * alphaMult).toInt().coerceIn(0, 255)
                 val padX = 14f * scaleFactor
                 val padY = 8f * scaleFactor
                 val rect = RectF(
@@ -862,7 +1095,6 @@ private class TimelineCanvasBitmapOverlay(
                 canvas.drawRoundRect(rect, 10f * scaleFactor, 10f * scaleFactor, bgPaint)
             }
 
-            canvas.save()
             canvas.translate(left, top)
             staticLayout.draw(canvas)
             canvas.restore()
@@ -977,19 +1209,79 @@ private class TimelineCanvasBitmapOverlay(
             canvas.restore()
         }
 
-        return renderBitmap
+        return@synchronized renderBitmap
+    }
+
+    private fun buildFrameSignature(
+        presentationTimeUs: Long,
+        activeTexts: List<TextOverlay>,
+        activeSubs: List<SubtitleClip>,
+        activeOverlays: List<OverlayClip>,
+        activeTransition: VideoClip?
+    ): String {
+        val sb = StringBuilder(96)
+        if (activeTransition != null) {
+            val bucket = ((presentationTimeUs - activeTransition.startPositionUs).coerceAtLeast(0L)) / frameBucketUs
+            sb.append("tr:").append(activeTransition.id).append(':').append(bucket).append(';')
+        }
+        for (o in activeOverlays) {
+            val videoBucket = if (o.isImage) {
+                -1L
+            } else {
+                val localTimeUs = o.sourceStartUs +
+                    (((presentationTimeUs - o.startPositionUs) * o.playbackSpeed).toLong())
+                localTimeUs / frameBucketUs
+            }
+            val kfBucket = if (o.keyframes.isNotEmpty() || o.animation.isActive()) presentationTimeUs / frameBucketUs else -1L
+            sb.append("ov:").append(o.id).append(':').append(videoBucket).append(':').append(kfBucket).append(':').append(if (o.isMirrored) 1 else 0).append(';')
+        }
+        for (t in activeTexts) {
+            val elapsed = (presentationTimeUs - t.startPositionUs).coerceAtLeast(0L)
+            val animBucket = if (t.animation != "none" && elapsed < 350_000L) elapsed / frameBucketUs else -1L
+            val kfBucket = if (t.keyframes.isNotEmpty()) presentationTimeUs / frameBucketUs else -1L
+            sb.append("tx:").append(t.id).append(':').append(animBucket).append(':').append(kfBucket).append(';')
+        }
+        for (s in activeSubs) {
+            val elapsed = (presentationTimeUs - s.startPositionUs).coerceAtLeast(0L)
+            val animBucket = if ((s.animation == "fade" || s.animation == "bounce") && elapsed < 240_000L) {
+                elapsed / frameBucketUs
+            } else {
+                -1L
+            }
+            val wordIdx = if ((s.animation == "karaoke" || s.animation == "pop") && s.words.isNotEmpty()) {
+                s.words.indexOfFirst { elapsed >= it.startOffsetUs && elapsed <= it.endOffsetUs }
+            } else {
+                -2
+            }
+            sb.append("sb:").append(s.id).append(':').append(animBucket).append(':').append(wordIdx).append(';')
+        }
+        return sb.toString()
     }
 
     private fun loadOverlayBitmap(overlay: OverlayClip, presentationTimeUs: Long): Bitmap? {
         if (overlay.isImage) {
-            return imageCache.getOrPut(overlay.sourceUri) {
-                val uri = Uri.parse(overlay.sourceUri)
-                val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-                decoded ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+            val imgUri = if (
+                overlay.backgroundRemoval.mode == BackgroundRemovalMode.AUTO_CUTOUT &&
+                !overlay.backgroundRemoval.matteUri.isNullOrBlank()
+            ) {
+                overlay.backgroundRemoval.matteUri
+            } else {
+                overlay.sourceUri
+            }
+            return imageCache.getOrPut(imgUri) {
+                decodeDownsampledOverlayImage(imgUri)
+                    ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
             }
         }
+        val localTimeUs = overlay.sourceStartUs +
+            (((presentationTimeUs - overlay.startPositionUs) * overlay.playbackSpeed).toLong())
+        val quantizedUs = (localTimeUs / frameBucketUs) * frameBucketUs
+        val cachedPts = lastVideoFramePts[overlay.id]
+        val cachedBmp = lastVideoFrames[overlay.id]
+        if (cachedPts == quantizedUs && cachedBmp != null && !cachedBmp.isRecycled) {
+            return cachedBmp
+        }
+
         val retriever = videoRetrievers.getOrPut(overlay.id) {
             MediaMetadataRetriever().apply {
                 val uri = Uri.parse(overlay.sourceUri)
@@ -1000,11 +1292,107 @@ private class TimelineCanvasBitmapOverlay(
                 }
             }
         }
-        val localTimeUs = overlay.sourceStartUs +
-            (((presentationTimeUs - overlay.startPositionUs) * overlay.playbackSpeed).toLong())
-        val quantizedUs = (localTimeUs / 33_333L) * 33_333L
         return try {
-            retriever.getFrameAtTime(quantizedUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val next = retriever.getFrameAtTime(quantizedUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            if (next != null) {
+                lastVideoFrames.put(overlay.id, next)?.let { old ->
+                    if (old !== next && !old.isRecycled) old.recycle()
+                }
+                lastVideoFramePts[overlay.id] = quantizedUs
+            }
+            next
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun loadOverlayMatteBitmap(overlay: OverlayClip, presentationTimeUs: Long): Bitmap? {
+        val matteUri = overlay.backgroundRemoval.matteUri ?: return null
+        val localTimeUs = (((presentationTimeUs - overlay.startPositionUs) * overlay.playbackSpeed).toLong()).coerceAtLeast(0L)
+        val matteBucketUs = (localTimeUs / 66_000L) * 66_000L
+        val cachedPts = lastMatteFramePts[overlay.id]
+        val cachedBmp = lastMatteFrames[overlay.id]
+        if (cachedPts == matteBucketUs && cachedBmp != null && !cachedBmp.isRecycled) {
+            return cachedBmp
+        }
+        val retriever = matteRetrievers.getOrPut(overlay.id) {
+            MediaMetadataRetriever().apply {
+                val uri = Uri.parse(matteUri)
+                if (uri.scheme == "content" || uri.scheme == "file") {
+                    setDataSource(context, uri)
+                } else {
+                    setDataSource(matteUri)
+                }
+            }
+        }
+        return try {
+            val next = retriever.getFrameAtTime(matteBucketUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            if (next != null) {
+                lastMatteFrames.put(overlay.id, next)?.let { old ->
+                    if (old !== next && !old.isRecycled) old.recycle()
+                }
+                lastMatteFramePts[overlay.id] = matteBucketUs
+            }
+            next
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun applyChromaKeyToBitmap(src: Bitmap, config: BackgroundRemovalConfig): Bitmap {
+        val w = src.width.coerceAtLeast(1)
+        val h = src.height.coerceAtLeast(1)
+        val keyInt = parseAndroidColor(config.chromaColorHex, Color.GREEN)
+        val keyR = Color.red(keyInt) / 255f
+        val keyG = Color.green(keyInt) / 255f
+        val keyB = Color.blue(keyInt) / 255f
+        val keyCb = -0.169f * keyR - 0.331f * keyG + 0.500f * keyB
+        val keyCr = 0.500f * keyR - 0.419f * keyG - 0.081f * keyB
+        val keyLuma = 0.299f * keyR + 0.587f * keyG + 0.114f * keyB
+        val sim = config.chromaSimilarity.coerceIn(0.05f, 0.85f)
+        val smooth = config.chromaSmoothness.coerceIn(0.01f, 0.50f)
+
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val origA = Color.alpha(p) / 255f
+            val r = Color.red(p) / 255f
+            val g = Color.green(p) / 255f
+            val b = Color.blue(p) / 255f
+            val cb = -0.169f * r - 0.331f * g + 0.500f * b
+            val cr = 0.500f * r - 0.419f * g - 0.081f * b
+            val luma = 0.299f * r + 0.587f * g + 0.114f * b
+            val dCb = cb - keyCb
+            val dCr = cr - keyCr
+            val dist = kotlin.math.sqrt(dCb * dCb + dCr * dCr) + 0.25f * abs(luma - keyLuma)
+            val t = ((dist - sim) / smooth).coerceIn(0f, 1f)
+            var alpha = t * t * (3f - 2f * t)
+            if (config.invertCutout) alpha = 1f - alpha
+            val outA = (origA * alpha * 255f).toInt().coerceIn(0, 255)
+            pixels[i] = (p and 0x00FFFFFF) or (outA shl 24)
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
+    }
+
+    private fun decodeDownsampledOverlayImage(uriStr: String): Bitmap? {
+        val uri = Uri.parse(uriStr)
+        val maxEdge = maxOf(width, height).coerceAtLeast(1080)
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            var sampleSize = 1
+            while ((bounds.outWidth / sampleSize) > maxEdge * 2 || (bounds.outHeight / sampleSize) > maxEdge * 2) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
         } catch (_: Exception) {
             null
         }
@@ -1018,12 +1406,38 @@ private class TimelineCanvasBitmapOverlay(
         }
     }
 
-    fun disposeResources() {
+    override fun release() {
+        super.release()
+        runCatching { glHintSession?.close() }
+        glHintSession = null
+    }
+
+    fun disposeResources() = synchronized(resourceLock) {
+        isDisposed = true
         videoRetrievers.values.forEach {
             try { it.release() } catch (_: Exception) {}
         }
         videoRetrievers.clear()
+        matteRetrievers.values.forEach {
+            try { it.release() } catch (_: Exception) {}
+        }
+        matteRetrievers.clear()
+        lastVideoFrames.values.forEach {
+            if (!it.isRecycled) it.recycle()
+        }
+        lastVideoFrames.clear()
+        lastVideoFramePts.clear()
+        lastMatteFrames.values.forEach {
+            if (!it.isRecycled) it.recycle()
+        }
+        lastMatteFrames.clear()
+        lastMatteFramePts.clear()
+        imageCache.values.forEach {
+            if (!it.isRecycled) it.recycle()
+        }
         imageCache.clear()
+        lastFrameSignature = null
+        hasRenderedFrame = false
     }
 }
 
@@ -1035,7 +1449,12 @@ private class CanvasBackgroundGlEffect(
     private val background: CanvasBackground,
     private val canvasScale: Float,
     private val canvasOffsetX: Float,
-    private val canvasOffsetY: Float
+    private val canvasOffsetY: Float,
+    private val canvasRotation: Float = 0.0f,
+    private val opacity: Float = 1.0f,
+    private val keyframes: List<ClipKeyframe> = emptyList(),
+    private val animation: ClipAnimationConfig = ClipAnimationConfig(),
+    private val clipDurationUs: Long = 0L
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         return CanvasBackgroundShaderProgram(
@@ -1046,7 +1465,12 @@ private class CanvasBackgroundGlEffect(
             background = background,
             canvasScale = canvasScale,
             canvasOffsetX = canvasOffsetX,
-            canvasOffsetY = canvasOffsetY
+            canvasOffsetY = canvasOffsetY,
+            canvasRotation = canvasRotation,
+            opacity = opacity,
+            keyframes = keyframes,
+            animation = animation,
+            clipDurationUs = clipDurationUs
         )
     }
 }
@@ -1058,9 +1482,14 @@ private class CanvasBackgroundShaderProgram(
     private val targetWidth: Int,
     private val targetHeight: Int,
     private val background: CanvasBackground,
-    private val canvasScale: Float,
-    private val canvasOffsetX: Float,
-    private val canvasOffsetY: Float
+    canvasScale: Float,
+    canvasOffsetX: Float,
+    canvasOffsetY: Float,
+    canvasRotation: Float = 0.0f,
+    opacity: Float = 1.0f,
+    private val keyframes: List<ClipKeyframe> = emptyList(),
+    private val animation: ClipAnimationConfig = ClipAnimationConfig(),
+    private val clipDurationUs: Long = 0L
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private val glProgram: GlProgram
@@ -1069,6 +1498,14 @@ private class CanvasBackgroundShaderProgram(
     private val bgColorRgba: FloatArray
     private var inputWidth: Int = targetWidth
     private var inputHeight: Int = targetHeight
+    private var firstFrameUs: Long = C.TIME_UNSET
+    private val fallbackTransform = KeyframeTransform(
+        scale = canvasScale,
+        positionX = canvasOffsetX,
+        positionY = canvasOffsetY,
+        rotation = canvasRotation,
+        opacity = opacity
+    )
 
     init {
         try {
@@ -1116,6 +1553,17 @@ private class CanvasBackgroundShaderProgram(
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        if (firstFrameUs == C.TIME_UNSET) {
+            firstFrameUs = presentationTimeUs
+        }
+        val localTimeUs = (presentationTimeUs - firstFrameUs).coerceAtLeast(0L)
+        val kf = if (keyframes.isNotEmpty()) {
+            KeyframeInterpolator.evaluate(keyframes, localTimeUs, fallbackTransform)
+        } else {
+            fallbackTransform
+        }
+        val animDelta = ClipAnimationEvaluator.evaluate(animation, localTimeUs, clipDurationUs)
+
         val outW = targetWidth.coerceAtLeast(2).toFloat()
         val outH = targetHeight.coerceAtLeast(2).toFloat()
         val outAspect = outW / outH
@@ -1123,11 +1571,13 @@ private class CanvasBackgroundShaderProgram(
 
         val fitW = if (inAspect > outAspect) 1.0f else (inAspect / outAspect)
         val fitH = if (inAspect > outAspect) (outAspect / inAspect) else 1.0f
-        val fgW = (fitW * canvasScale).coerceAtLeast(0.01f)
-        val fgH = (fitH * canvasScale).coerceAtLeast(0.01f)
+        val fgW = (fitW * kf.scale * animDelta.scaleMultiplier).coerceAtLeast(0.01f)
+        val fgH = (fitH * kf.scale * animDelta.scaleMultiplier).coerceAtLeast(0.01f)
 
-        val fgCenterX = canvasOffsetX.coerceIn(0f, 1f)
-        val fgCenterY = 1.0f - canvasOffsetY.coerceIn(0f, 1f)
+        val fgCenterX = (kf.positionX + animDelta.offsetXFraction).coerceIn(-1.5f, 2.5f)
+        val fgCenterY = 1.0f - (kf.positionY + animDelta.offsetYFraction).coerceIn(-1.5f, 2.5f)
+        val fgRotationRad = Math.toRadians((kf.rotation + animDelta.rotationDeltaDegrees).toDouble()).toFloat()
+        val fgOpacity = (kf.opacity * animDelta.alphaMultiplier).coerceIn(0f, 1f)
 
         val blurCropX = if (inAspect > outAspect) (outAspect / inAspect) else 1.0f
         val blurCropY = if (inAspect > outAspect) 1.0f else (inAspect / outAspect)
@@ -1145,6 +1595,9 @@ private class CanvasBackgroundShaderProgram(
             glProgram.setFloatsUniform("uBgColor", bgColorRgba)
             glProgram.setFloatsUniform("uFgSize", floatArrayOf(fgW, fgH))
             glProgram.setFloatsUniform("uFgCenter", floatArrayOf(fgCenterX, fgCenterY))
+            glProgram.setFloatUniform("uFgRotationRad", fgRotationRad)
+            glProgram.setFloatUniform("uOutAspect", outAspect)
+            glProgram.setFloatUniform("uFgOpacity", fgOpacity)
             glProgram.setFloatsUniform("uBlurCropScale", floatArrayOf(blurCropX, blurCropY))
             glProgram.setFloatUniform("uBlurStep", blurStep)
             glProgram.setBufferAttribute(
@@ -1198,40 +1651,65 @@ private class CanvasBackgroundShaderProgram(
             uniform vec4 uBgColor;
             uniform vec2 uFgSize;
             uniform vec2 uFgCenter;
+            uniform float uFgRotationRad;
+            uniform float uOutAspect;
+            uniform float uFgOpacity;
             uniform vec2 uBlurCropScale;
             uniform float uBlurStep;
             varying vec2 vTexSamplingCoord;
 
             vec4 sampleVideoBlur(vec2 uv) {
+                // Gaussiano 5x5 separável [1,4,6,4,1]/16 reduzido via filtragem bilinear de hardware
+                // para apenas 9 leituras de textura (offset 1.2 * uBlurStep) em vez de 25.
                 vec2 baseUv = (uv - vec2(0.5)) * uBlurCropScale + vec2(0.5);
-                vec4 sum = vec4(0.0);
-                for (int iy = -2; iy <= 2; iy++) {
-                    float wy = (iy == 0) ? 6.0 : ((iy == -1 || iy == 1) ? 4.0 : 1.0);
-                    for (int ix = -2; ix <= 2; ix++) {
-                        float wx = (ix == 0) ? 6.0 : ((ix == -1 || ix == 1) ? 4.0 : 1.0);
-                        vec2 offset = vec2(float(ix), float(iy)) * uBlurStep;
-                        vec2 sUv = clamp(baseUv + offset, vec2(0.002), vec2(0.998));
-                        sum += texture2D(uVideoTex, sUv) * (wx * wy);
-                    }
+                vec2 o = vec2(1.2 * uBlurStep);
+                vec2 minUv = vec2(0.002);
+                vec2 maxUv = vec2(0.998);
+                vec4 sum = texture2D(uVideoTex, clamp(baseUv, minUv, maxUv)) * 0.140625;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2( o.x, 0.0), minUv, maxUv)) * 0.1171875;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2(-o.x, 0.0), minUv, maxUv)) * 0.1171875;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2(0.0,  o.y), minUv, maxUv)) * 0.1171875;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2(0.0, -o.y), minUv, maxUv)) * 0.1171875;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2( o.x,  o.y), minUv, maxUv)) * 0.09765625;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2(-o.x,  o.y), minUv, maxUv)) * 0.09765625;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2( o.x, -o.y), minUv, maxUv)) * 0.09765625;
+                sum += texture2D(uVideoTex, clamp(baseUv + vec2(-o.x, -o.y), minUv, maxUv)) * 0.09765625;
+                return sum;
+            }
+
+            vec4 sampleBackground(vec2 uv) {
+                if (uBgMode == 1) {
+                    return vec4(uBgColor.rgb, 1.0);
+                } else if (uBgMode == 2) {
+                    return texture2D(uBgTex, vec2(uv.x, 1.0 - uv.y));
+                } else if (uBgMode == 3) {
+                    return sampleVideoBlur(uv);
+                } else {
+                    return vec4(0.0, 0.0, 0.0, 1.0);
                 }
-                return sum / 256.0;
             }
 
             void main() {
-                vec2 fgUv = (vTexSamplingCoord - uFgCenter) / uFgSize + vec2(0.5);
+                vec2 d = vTexSamplingCoord - uFgCenter;
+                vec2 p = vec2(d.x * uOutAspect, d.y);
+                float c = cos(uFgRotationRad);
+                float s = sin(uFgRotationRad);
+                vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+                vec2 rd = vec2(rp.x / uOutAspect, rp.y);
+                vec2 fgUv = rd / uFgSize + vec2(0.5);
+
                 if (fgUv.x >= 0.0 && fgUv.x <= 1.0 && fgUv.y >= 0.0 && fgUv.y <= 1.0) {
-                    gl_FragColor = texture2D(uVideoTex, fgUv);
+                    vec4 fg = texture2D(uVideoTex, fgUv);
+                    float effAlpha = clamp(uFgOpacity * fg.a, 0.0, 1.0);
+                    if (effAlpha >= 0.995) {
+                        gl_FragColor = vec4(fg.rgb, 1.0);
+                    } else {
+                        vec4 bg = sampleBackground(vTexSamplingCoord);
+                        gl_FragColor = mix(bg, vec4(fg.rgb, 1.0), effAlpha);
+                    }
                     return;
                 }
-                if (uBgMode == 1) {
-                    gl_FragColor = vec4(uBgColor.rgb, 1.0);
-                } else if (uBgMode == 2) {
-                    gl_FragColor = texture2D(uBgTex, vec2(vTexSamplingCoord.x, 1.0 - vTexSamplingCoord.y));
-                } else if (uBgMode == 3) {
-                    gl_FragColor = sampleVideoBlur(vTexSamplingCoord);
-                } else {
-                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-                }
+                gl_FragColor = sampleBackground(vTexSamplingCoord);
             }
         """
 
@@ -1312,20 +1790,28 @@ private class CanvasBackgroundShaderProgram(
 
 @OptIn(UnstableApi::class)
 private class ImageAdjustmentsGlEffect(
-    private val adjustments: ImageAdjustments
+    private val adjustments: ImageAdjustments,
+    private val targetFrameRate: Int = 60
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        return ImageAdjustmentsShaderProgram(useHdr = useHdr, adjustments = adjustments)
+        return ImageAdjustmentsShaderProgram(
+            useHdr = useHdr,
+            adjustments = adjustments,
+            targetFrameRate = targetFrameRate
+        )
     }
 }
 
 @OptIn(UnstableApi::class)
 private class ImageAdjustmentsShaderProgram(
     useHdr: Boolean,
-    private val adjustments: ImageAdjustments
+    private val adjustments: ImageAdjustments,
+    targetFrameRate: Int = 60
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private val glProgram: GlProgram
+    private val frameBucketUsDouble: Double =
+        (1_000_000.0 / targetFrameRate.coerceIn(24, 144).toDouble()).coerceIn(6_944.0, 41_667.0)
     private var inputWidth: Int = 1280
     private var inputHeight: Int = 720
 
@@ -1346,7 +1832,7 @@ private class ImageAdjustmentsShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val texelX = 1.0f / inputWidth.toFloat()
         val texelY = 1.0f / inputHeight.toFloat()
-        val timeSeed = ((presentationTimeUs / 33_333.0) % 1000.0).toFloat() * 0.13f
+        val timeSeed = ((presentationTimeUs / frameBucketUsDouble) % 1000.0).toFloat() * 0.13f
 
         try {
             glProgram.use()
@@ -1559,3 +2045,1147 @@ private class SafeFrameDropShaderProgram(
         lastQueuedPresentationTimeUs = C.TIME_UNSET
     }
 }
+
+@OptIn(UnstableApi::class)
+private class VideoCropGlEffect(
+    private val crop: VideoCrop
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return VideoCropShaderProgram(useHdr = useHdr, crop = crop.normalized())
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class VideoCropShaderProgram(
+    useHdr: Boolean,
+    private val crop: VideoCrop
+) : BaseGlShaderProgram(useHdr, 1) {
+
+    private val glProgram: GlProgram
+    private var inputWidth: Int = 2
+    private var inputHeight: Int = 2
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        this.inputWidth = inputWidth.coerceAtLeast(2)
+        this.inputHeight = inputHeight.coerceAtLeast(2)
+        val rawW = (this.inputWidth * crop.width).toInt().coerceAtLeast(2)
+        val rawH = (this.inputHeight * crop.height).toInt().coerceAtLeast(2)
+        val evenW = (rawW and 1.inv()).coerceAtLeast(2)
+        val evenH = (rawH and 1.inv()).coerceAtLeast(2)
+        return Size(evenW, evenH)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        val inputAspect = (inputWidth.toFloat() / inputHeight.toFloat()).coerceIn(0.1f, 10f)
+        val autoScale = crop.requiredAutoScale(inputAspect)
+        val rotRad = Math.toRadians(crop.rotationDegrees.toDouble())
+        val cosT = kotlin.math.cos(rotRad).toFloat()
+        val sinT = kotlin.math.sin(rotRad).toFloat()
+
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform(
+                "uCropRect",
+                floatArrayOf(crop.left, crop.top, crop.right, crop.bottom)
+            )
+            glProgram.setFloatUniform("uInputAspect", inputAspect)
+            glProgram.setFloatUniform("uCosTheta", cosT)
+            glProgram.setFloatUniform("uSinTheta", sinT)
+            glProgram.setFloatUniform("uAutoScale", autoScale)
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        try {
+            glProgram.delete()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision highp float;
+            uniform sampler2D uTexSampler;
+            uniform vec4 uCropRect;
+            uniform float uInputAspect;
+            uniform float uCosTheta;
+            uniform float uSinTheta;
+            uniform float uAutoScale;
+            varying vec2 vTexSamplingCoord;
+
+            void main() {
+                vec2 cropUv = vec2(vTexSamplingCoord.x, 1.0 - vTexSamplingCoord.y);
+                vec2 srcNorm = vec2(
+                    uCropRect.x + cropUv.x * (uCropRect.z - uCropRect.x),
+                    uCropRect.y + cropUv.y * (uCropRect.w - uCropRect.y)
+                );
+                vec2 q = vec2((srcNorm.x - 0.5) * uInputAspect, srcNorm.y - 0.5);
+                vec2 u = vec2(
+                    q.x * uCosTheta + q.y * uSinTheta,
+                    -q.x * uSinTheta + q.y * uCosTheta
+                ) / max(uAutoScale, 0.001);
+                vec2 finalTopDown = vec2(u.x / uInputAspect + 0.5, u.y + 0.5);
+                vec2 glUv = clamp(vec2(finalTopDown.x, 1.0 - finalTopDown.y), vec2(0.0), vec2(1.0));
+                gl_FragColor = texture2D(uTexSampler, glUv);
+            }
+        """
+    }
+}
+
+/**
+ * Super-resolução perceptual e limpeza adaptativa de compressão em GPU (OpenGL ES 2.0)
+ * acionada quando [ExportSettings.aiUpscalingEnabled] está ativo.
+ */
+@OptIn(UnstableApi::class)
+private class AiSuperResGlEffect : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return AiSuperResShaderProgram(useHdr = useHdr)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class AiSuperResShaderProgram(useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+
+    private val glProgram: GlProgram
+    private var inputWidth: Int = 1080
+    private var inputHeight: Int = 1920
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        this.inputWidth = inputWidth.coerceAtLeast(2)
+        this.inputHeight = inputHeight.coerceAtLeast(2)
+        return Size(this.inputWidth, this.inputHeight)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform(
+                "uTexelSize",
+                floatArrayOf(1.0f / inputWidth.toFloat(), 1.0f / inputHeight.toFloat())
+            )
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        try {
+            glProgram.delete()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform vec2 uTexelSize;
+            varying vec2 vTexSamplingCoord;
+
+            void main() {
+                vec4 center = texture2D(uTexSampler, vTexSamplingCoord);
+                vec3 c = center.rgb;
+                vec3 n = texture2D(uTexSampler, clamp(vTexSamplingCoord + vec2(0.0, -uTexelSize.y), vec2(0.0), vec2(1.0))).rgb;
+                vec3 s = texture2D(uTexSampler, clamp(vTexSamplingCoord + vec2(0.0,  uTexelSize.y), vec2(0.0), vec2(1.0))).rgb;
+                vec3 e = texture2D(uTexSampler, clamp(vTexSamplingCoord + vec2( uTexelSize.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                vec3 w = texture2D(uTexSampler, clamp(vTexSamplingCoord + vec2(-uTexelSize.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+
+                // Suavização bilateral leve para reduzir blocagem de compressão sem apagar bordas
+                float wn = exp(-dot(n - c, n - c) * 48.0);
+                float ws = exp(-dot(s - c, s - c) * 48.0);
+                float we = exp(-dot(e - c, e - c) * 48.0);
+                float ww = exp(-dot(w - c, w - c) * 48.0);
+                float wSum = 1.0 + wn + ws + we + ww;
+                vec3 denoised = (c + n * wn + s * ws + e * we + w * ww) / wSum;
+
+                // Contrast-Adaptive Sharpening com clamp local para nitidez sem halos
+                vec3 minNbr = min(c, min(min(n, s), min(e, w)));
+                vec3 maxNbr = max(c, max(max(n, s), max(e, w)));
+                vec3 avg4 = 0.25 * (n + s + e + w);
+                float contrast = length(maxNbr - minNbr);
+                float boost = mix(0.20, 0.52, clamp(contrast * 2.2, 0.0, 1.0));
+                vec3 sharpened = clamp(denoised + (denoised - avg4) * boost, minNbr, maxNbr);
+
+                gl_FragColor = vec4(clamp(sharpened, 0.0, 1.0), center.a);
+            }
+        """
+    }
+}
+
+/**
+ * Síntese de quadros intermediários em GPU guiada por busca local de movimento (Optical Flow)
+ * quando [ExportSettings.opticalFlowEnabled] está ativo para taxas >= 48fps.
+ */
+@OptIn(UnstableApi::class)
+private class OpticalFlowSmoothGlEffect(
+    private val targetFrameRate: Float
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return OpticalFlowSmoothShaderProgram(useHdr = useHdr, targetFrameRate = targetFrameRate)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class OpticalFlowSmoothShaderProgram(
+    private val useHdr: Boolean,
+    targetFrameRate: Float
+) : GlShaderProgram {
+
+    private val targetFrameDeltaUs: Long =
+        (C.MICROS_PER_SECOND.toDouble() / targetFrameRate.coerceAtLeast(1f)).toLong()
+
+    private val copyProgram: GlProgram
+    private val flowProgram: GlProgram
+
+    private var inputListener: GlShaderProgram.InputListener? = null
+    private var outputListener: GlShaderProgram.OutputListener? = null
+    private var errorListenerExecutor: Executor? = null
+    private var errorListener: GlShaderProgram.ErrorListener? = null
+
+    private val freeTextures = ArrayDeque<GlTextureInfo>(POOL_CAPACITY)
+    private val inUseTextures = ArrayDeque<GlTextureInfo>(POOL_CAPACITY)
+    private var prevFrameTexture: GlTextureInfo? = null
+    private var prevPtsUs: Long = C.TIME_UNSET
+    private var configuredWidth: Int = 0
+    private var configuredHeight: Int = 0
+    private var pendingInputTokens: Int = 0
+
+    init {
+        try {
+            copyProgram = GlProgram(VERTEX_SHADER, COPY_FRAGMENT_SHADER)
+            flowProgram = GlProgram(VERTEX_SHADER, FLOW_FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun setInputListener(inputListener: GlShaderProgram.InputListener) {
+        this.inputListener = inputListener
+        pendingInputTokens = 0
+        maybeSignalReadyForInput()
+    }
+
+    override fun setOutputListener(outputListener: GlShaderProgram.OutputListener) {
+        this.outputListener = outputListener
+    }
+
+    override fun setErrorListener(executor: Executor, errorListener: GlShaderProgram.ErrorListener) {
+        this.errorListenerExecutor = executor
+        this.errorListener = errorListener
+    }
+
+    override fun queueInputFrame(
+        glObjectsProvider: GlObjectsProvider,
+        inputTexture: GlTextureInfo,
+        presentationTimeUs: Long
+    ) {
+        pendingInputTokens = (pendingInputTokens - 1).coerceAtLeast(0)
+        try {
+            ensureConfigured(glObjectsProvider, inputTexture.width, inputTexture.height)
+            val prevTex = prevFrameTexture
+            val lastPts = prevPtsUs
+
+            if (prevTex != null && lastPts != C.TIME_UNSET && presentationTimeUs > lastPts) {
+                val deltaUs = presentationTimeUs - lastPts
+                val interpThresholdUs = (targetFrameDeltaUs * 1.45).toLong()
+                if (deltaUs > interpThresholdUs && deltaUs <= MAX_INTERPOLATION_GAP_US && freeTextures.size >= 2) {
+                    val subFrames = (deltaUs.toDouble() / targetFrameDeltaUs.toDouble())
+                        .roundToInt()
+                        .coerceIn(2, MAX_SUBFRAMES)
+                    for (k in 1 until subFrames) {
+                        if (freeTextures.size < 2) break
+                        val alpha = k.toFloat() / subFrames.toFloat()
+                        val midTexture = acquireOutputTexture()
+                        drawFlowInterpolated(prevTex.texId, inputTexture.texId, alpha, midTexture)
+                        outputListener?.onOutputFrameAvailable(
+                            midTexture,
+                            lastPts + (deltaUs * k) / subFrames
+                        )
+                    }
+                }
+            }
+
+            if (freeTextures.isNotEmpty()) {
+                val outTexture = acquireOutputTexture()
+                drawCopy(inputTexture.texId, outTexture)
+                outputListener?.onOutputFrameAvailable(outTexture, presentationTimeUs)
+            }
+
+            prevTex?.let { cacheTarget ->
+                drawCopy(inputTexture.texId, cacheTarget)
+                prevPtsUs = presentationTimeUs
+            }
+
+            inputListener?.onInputFrameProcessed(inputTexture)
+            maybeSignalReadyForInput()
+        } catch (e: Exception) {
+            val wrapped = VideoFrameProcessingException.from(e)
+            errorListenerExecutor?.execute { errorListener?.onError(wrapped) }
+        }
+    }
+
+    override fun releaseOutputFrame(outputTexture: GlTextureInfo) {
+        if (inUseTextures.remove(outputTexture)) {
+            freeTextures.addLast(outputTexture)
+        }
+        maybeSignalReadyForInput()
+    }
+
+    override fun signalEndOfCurrentInputStream() {
+        prevPtsUs = C.TIME_UNSET
+        outputListener?.onCurrentOutputStreamEnded()
+    }
+
+    override fun flush() {
+        while (inUseTextures.isNotEmpty()) {
+            freeTextures.addLast(inUseTextures.removeFirst())
+        }
+        prevPtsUs = C.TIME_UNSET
+        pendingInputTokens = 0
+        inputListener?.onFlush()
+        maybeSignalReadyForInput()
+    }
+
+    override fun release() {
+        try {
+            copyProgram.delete()
+            flowProgram.delete()
+            deletePoolTextures()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    private fun ensureConfigured(
+        glObjectsProvider: GlObjectsProvider,
+        width: Int,
+        height: Int
+    ) {
+        val safeW = width.coerceAtLeast(2)
+        val safeH = height.coerceAtLeast(2)
+        if (configuredWidth == safeW && configuredHeight == safeH && prevFrameTexture != null) {
+            return
+        }
+        deletePoolTextures()
+        configuredWidth = safeW
+        configuredHeight = safeH
+        repeat(POOL_CAPACITY) {
+            val texId = GlUtil.createTexture(safeW, safeH, useHdr)
+            freeTextures.addLast(glObjectsProvider.createBuffersForTexture(texId, safeW, safeH))
+        }
+        val prevTexId = GlUtil.createTexture(safeW, safeH, useHdr)
+        prevFrameTexture = glObjectsProvider.createBuffersForTexture(prevTexId, safeW, safeH)
+        prevPtsUs = C.TIME_UNSET
+    }
+
+    private fun deletePoolTextures() {
+        while (freeTextures.isNotEmpty()) {
+            freeTextures.removeFirst().release()
+        }
+        while (inUseTextures.isNotEmpty()) {
+            inUseTextures.removeFirst().release()
+        }
+        prevFrameTexture?.release()
+        prevFrameTexture = null
+        configuredWidth = 0
+        configuredHeight = 0
+    }
+
+    private fun acquireOutputTexture(): GlTextureInfo {
+        val tex = freeTextures.removeFirst()
+        inUseTextures.addLast(tex)
+        return tex
+    }
+
+    private fun maybeSignalReadyForInput() {
+        val listener = inputListener ?: return
+        val available = if (prevFrameTexture == null) POOL_CAPACITY else freeTextures.size
+        while (available - pendingInputTokens >= MAX_SUBFRAMES + 1 && pendingInputTokens < 1) {
+            pendingInputTokens++
+            listener.onReadyToAcceptInputFrame()
+        }
+    }
+
+    private fun drawCopy(srcTexId: Int, target: GlTextureInfo) {
+        GlUtil.focusFramebufferUsingCurrentContext(target.fboId, target.width, target.height)
+        GlUtil.clearFocusedBuffers()
+        copyProgram.use()
+        copyProgram.setSamplerTexIdUniform("uTexSampler", srcTexId, 0)
+        copyProgram.setBufferAttribute(
+            "aFramePosition",
+            GlUtil.getNormalizedCoordinateBounds(),
+            GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+        )
+        copyProgram.bindAttributesAndUniforms()
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GlUtil.checkGlError()
+    }
+
+    private fun drawFlowInterpolated(
+        prevTexId: Int,
+        currTexId: Int,
+        blendAlpha: Float,
+        target: GlTextureInfo
+    ) {
+        GlUtil.focusFramebufferUsingCurrentContext(target.fboId, target.width, target.height)
+        GlUtil.clearFocusedBuffers()
+        flowProgram.use()
+        flowProgram.setSamplerTexIdUniform("uPrevTex", prevTexId, 0)
+        flowProgram.setSamplerTexIdUniform("uCurrTex", currTexId, 1)
+        flowProgram.setFloatsUniform(
+            "uTexelSize",
+            floatArrayOf(1.0f / configuredWidth.toFloat(), 1.0f / configuredHeight.toFloat())
+        )
+        flowProgram.setFloatUniform("uBlendAlpha", blendAlpha.coerceIn(0f, 1f))
+        flowProgram.setBufferAttribute(
+            "aFramePosition",
+            GlUtil.getNormalizedCoordinateBounds(),
+            GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+        )
+        flowProgram.bindAttributesAndUniforms()
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GlUtil.checkGlError()
+    }
+
+    companion object {
+        private const val POOL_CAPACITY = 8
+        private const val MAX_SUBFRAMES = 5
+        private const val MAX_INTERPOLATION_GAP_US = 200_000L
+
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val COPY_FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_FragColor = texture2D(uTexSampler, vTexSamplingCoord);
+            }
+        """
+
+        private const val FLOW_FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uPrevTex;
+            uniform sampler2D uCurrTex;
+            uniform vec2 uTexelSize;
+            uniform float uBlendAlpha;
+            varying vec2 vTexSamplingCoord;
+
+            void main() {
+                vec2 uv = vTexSamplingCoord;
+                vec2 stepUv = uTexelSize * 3.5;
+                vec2 bestVec = vec2(0.0);
+                float bestCost = 10.0;
+
+                for (int iy = -1; iy <= 1; iy++) {
+                    for (int ix = -1; ix <= 1; ix++) {
+                        vec2 cand = vec2(float(ix), float(iy)) * stepUv;
+                        vec3 p = texture2D(uPrevTex, clamp(uv - cand, vec2(0.0), vec2(1.0))).rgb;
+                        vec3 c = texture2D(uCurrTex, clamp(uv + cand, vec2(0.0), vec2(1.0))).rgb;
+                        vec3 d = p - c;
+                        float cost = dot(d, d);
+                        if (cost < bestCost) {
+                            bestCost = cost;
+                            bestVec = cand;
+                        }
+                    }
+                }
+
+                // Se a diferença for de corte brusco de cena, evita artefatos reduzindo o deslocamento
+                float motionWeight = 1.0 - smoothstep(0.06, 0.28, bestCost);
+                vec2 pOffset = bestVec * (2.0 * uBlendAlpha) * motionWeight;
+                vec2 cOffset = bestVec * (2.0 * (1.0 - uBlendAlpha)) * motionWeight;
+                vec4 pWarp = texture2D(uPrevTex, clamp(uv - pOffset, vec2(0.0), vec2(1.0)));
+                vec4 cWarp = texture2D(uCurrTex, clamp(uv + cOffset, vec2(0.0), vec2(1.0)));
+                gl_FragColor = mix(pWarp, cWarp, uBlendAlpha);
+            }
+        """
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class StabilizationGlEffect(
+    private val stabilization: ClipStabilization
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return StabilizationShaderProgram(useHdr = useHdr, stabilization = stabilization)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class StabilizationShaderProgram(
+    useHdr: Boolean,
+    private val stabilization: ClipStabilization
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val glProgram: GlProgram
+    private var firstFrameUs: Long = C.TIME_UNSET
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        return Size(inputWidth.coerceAtLeast(2), inputHeight.coerceAtLeast(2))
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        if (firstFrameUs == C.TIME_UNSET) firstFrameUs = presentationTimeUs
+        val localUs = (presentationTimeUs - firstFrameUs).coerceAtLeast(0L)
+        val stab = StabilizationInterpolator.evaluate(stabilization, localUs)
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatUniform("uScale", stab.scale.coerceIn(1.0f, 1.35f))
+            glProgram.setFloatsUniform("uOffset", floatArrayOf(stab.offsetX, -stab.offsetY))
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform float uScale;
+            uniform vec2 uOffset;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                vec2 uv = (vTexSamplingCoord - vec2(0.5)) / max(uScale, 1.0) + vec2(0.5) - uOffset;
+                gl_FragColor = texture2D(uTexSampler, clamp(uv, vec2(0.0), vec2(1.0)));
+            }
+        """
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ChromaKeyGlEffect(
+    private val config: BackgroundRemovalConfig
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return ChromaKeyShaderProgram(useHdr = useHdr, config = config)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ChromaKeyShaderProgram(
+    useHdr: Boolean,
+    private val config: BackgroundRemovalConfig
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val glProgram: GlProgram
+    private val keyRgb: FloatArray
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+        val c = try {
+            Color.parseColor(config.chromaColorHex)
+        } catch (_: Exception) {
+            Color.GREEN
+        }
+        keyRgb = floatArrayOf(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f)
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        return Size(inputWidth.coerceAtLeast(2), inputHeight.coerceAtLeast(2))
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform("uKeyColor", keyRgb)
+            glProgram.setFloatUniform("uSimilarity", config.chromaSimilarity.coerceIn(0.05f, 0.85f))
+            glProgram.setFloatUniform("uSmoothness", config.chromaSmoothness.coerceIn(0.01f, 0.50f))
+            glProgram.setFloatUniform("uInvert", if (config.invertCutout) 1f else 0f)
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform vec3 uKeyColor;
+            uniform float uSimilarity;
+            uniform float uSmoothness;
+            uniform float uInvert;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
+                float keyCb = -0.169 * uKeyColor.r - 0.331 * uKeyColor.g + 0.500 * uKeyColor.b;
+                float keyCr = 0.500 * uKeyColor.r - 0.419 * uKeyColor.g - 0.081 * uKeyColor.b;
+                float cb = -0.169 * c.r - 0.331 * c.g + 0.500 * c.b;
+                float cr = 0.500 * c.r - 0.419 * c.g - 0.081 * c.b;
+                float dist = distance(vec2(cb, cr), vec2(keyCb, keyCr)) + 0.25 * abs(dot(c.rgb - uKeyColor, vec3(0.299, 0.587, 0.114)));
+                float alpha = smoothstep(uSimilarity, uSimilarity + uSmoothness, dist);
+                if (uInvert > 0.5) alpha = 1.0 - alpha;
+                gl_FragColor = vec4(c.rgb, c.a * alpha);
+            }
+        """
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class AlphaMatteCutoutGlEffect(
+    private val context: Context,
+    private val matteUri: String,
+    private val playbackSpeed: Float
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return AlphaMatteCutoutShaderProgram(
+            context = this.context,
+            useHdr = useHdr,
+            matteUri = matteUri,
+            playbackSpeed = playbackSpeed
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class AlphaMatteCutoutShaderProgram(
+    context: Context,
+    useHdr: Boolean,
+    matteUri: String,
+    private val playbackSpeed: Float
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val glProgram: GlProgram
+    private var matteRetriever: MediaMetadataRetriever? = null
+    private var matteTexId: Int = C.INDEX_UNSET
+    private var firstFrameUs: Long = C.TIME_UNSET
+    private var lastMatteBucket: Long = -1L
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            matteTexId = GlUtil.generateTexture()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+        matteRetriever = runCatching {
+            MediaMetadataRetriever().apply {
+                val uri = Uri.parse(matteUri)
+                if (uri.scheme == "content" || uri.scheme == "file") {
+                    setDataSource(context, uri)
+                } else {
+                    setDataSource(matteUri)
+                }
+            }
+        }.getOrNull()
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        return Size(inputWidth.coerceAtLeast(2), inputHeight.coerceAtLeast(2))
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        if (firstFrameUs == C.TIME_UNSET) firstFrameUs = presentationTimeUs
+        val localUs = (((presentationTimeUs - firstFrameUs).coerceAtLeast(0L)) * playbackSpeed.coerceAtLeast(0.1f)).toLong()
+        val bucket = localUs / 66_000L
+        if (bucket != lastMatteBucket) {
+            lastMatteBucket = bucket
+            val bmp = runCatching {
+                matteRetriever?.getFrameAtTime(bucket * 66_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }.getOrNull()
+            if (bmp != null) {
+                runCatching { GlUtil.setTexture(matteTexId, bmp) }
+                bmp.recycle()
+            }
+        }
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setSamplerTexIdUniform("uMatteSampler", matteTexId, 1)
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { matteRetriever?.release() }
+        matteRetriever = null
+        if (matteTexId != C.INDEX_UNSET) {
+            runCatching { GlUtil.deleteTexture(matteTexId) }
+            matteTexId = C.INDEX_UNSET
+        }
+        runCatching { glProgram.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform sampler2D uMatteSampler;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                vec4 src = texture2D(uTexSampler, vTexSamplingCoord);
+                float alpha = texture2D(uMatteSampler, vec2(vTexSamplingCoord.x, 1.0 - vTexSamplingCoord.y)).r;
+                gl_FragColor = vec4(src.rgb, src.a * alpha);
+            }
+        """
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ClipMaskGlEffect(
+    private val mask: ClipMask
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return ClipMaskShaderProgram(useHdr = useHdr, mask = mask.normalized())
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ClipMaskShaderProgram(
+    useHdr: Boolean,
+    private val mask: ClipMask
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val glProgram: GlProgram
+    private var inputWidth: Int = 1080
+    private var inputHeight: Int = 1920
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        this.inputWidth = inputWidth.coerceAtLeast(2)
+        this.inputHeight = inputHeight.coerceAtLeast(2)
+        return Size(this.inputWidth, this.inputHeight)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        val typeCode = when (mask.type) {
+            MaskType.NONE -> 0
+            MaskType.LINEAR -> 1
+            MaskType.MIRROR -> 2
+            MaskType.CIRCLE -> 3
+            MaskType.RECTANGLE -> 4
+            MaskType.HEART -> 5
+            MaskType.STAR -> 6
+        }
+        val rotRad = Math.toRadians(mask.rotationDegrees.toDouble()).toFloat()
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setIntUniform("uMaskType", typeCode)
+            glProgram.setFloatsUniform("uCenter", floatArrayOf(mask.centerX, 1.0f - mask.centerY))
+            glProgram.setFloatsUniform("uSize", floatArrayOf(mask.width, mask.height))
+            glProgram.setFloatsUniform("uResolution", floatArrayOf(inputWidth.toFloat(), inputHeight.toFloat()))
+            glProgram.setFloatUniform("uRotationRad", rotRad)
+            glProgram.setFloatUniform("uFeather", (mask.feather * 0.18f).coerceAtLeast(0.002f))
+            glProgram.setFloatUniform("uCornerRadius", mask.cornerRadius)
+            glProgram.setFloatUniform("uInvert", if (mask.inverted) 1f else 0f)
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision highp float;
+            uniform sampler2D uTexSampler;
+            uniform int uMaskType;
+            uniform vec2 uCenter;
+            uniform vec2 uSize;
+            uniform vec2 uResolution;
+            uniform float uRotationRad;
+            uniform float uFeather;
+            uniform float uCornerRadius;
+            uniform float uInvert;
+            varying vec2 vTexSamplingCoord;
+
+            float sdRoundedBox(vec2 p, vec2 b, float r) {
+                vec2 q = abs(p) - b + vec2(r);
+                return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+            }
+
+            float sdStar5(vec2 p, float r, float rf) {
+                const vec2 k1 = vec2(0.809016994375, -0.587785252292);
+                const vec2 k2 = vec2(-k1.x, k1.y);
+                p.x = abs(p.x);
+                p -= 2.0 * max(dot(k1, p), 0.0) * k1;
+                p -= 2.0 * max(dot(k2, p), 0.0) * k2;
+                p.x = abs(p.x);
+                p.y -= r;
+                vec2 ba = rf * vec2(-k1.y, k1.x) - vec2(0.0, 1.0);
+                float h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
+                return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+            }
+
+            float sdHeart(vec2 p) {
+                p.x = abs(p.x);
+                p.y = -p.y + 0.5;
+                if (p.y + p.x > 1.0) {
+                    return sqrt(dot(p - vec2(0.25, 0.75), p - vec2(0.25, 0.75))) - sqrt(2.0) / 4.0;
+                }
+                return sqrt(min(
+                    dot(p - vec2(0.0, 1.0), p - vec2(0.0, 1.0)),
+                    dot(p - 0.5 * max(p.x + p.y, 0.0), p - 0.5 * max(p.x + p.y, 0.0))
+                )) * sign(p.x - p.y);
+            }
+
+            void main() {
+                vec4 src = texture2D(uTexSampler, vTexSamplingCoord);
+                if (uMaskType == 0) {
+                    gl_FragColor = src;
+                    return;
+                }
+
+                float minDim = min(uResolution.x, uResolution.y);
+                vec2 px = (vTexSamplingCoord - uCenter) * uResolution / max(minDim, 1.0);
+                // Inverte Y para ficar consistente com coordenadas top-down da tela
+                px.y = -px.y;
+
+                float c = cos(-uRotationRad);
+                float s = sin(-uRotationRad);
+                vec2 rp = vec2(px.x * c - px.y * s, px.x * s + px.y * c);
+
+                float sdf = 0.0;
+                if (uMaskType == 1) {
+                    // Dividir (Linear)
+                    sdf = rp.y;
+                } else if (uMaskType == 2) {
+                    // Película (Mirror)
+                    float halfH = max(uSize.y * 0.5 * (uResolution.y / max(minDim, 1.0)), 0.02);
+                    sdf = abs(rp.y) - halfH;
+                } else if (uMaskType == 3) {
+                    // Círculo / Elipse
+                    vec2 halfAxes = max(uSize * 0.5, vec2(0.04));
+                    vec2 normP = rp / halfAxes;
+                    sdf = (length(normP) - 1.0) * min(halfAxes.x, halfAxes.y);
+                } else if (uMaskType == 4) {
+                    // Retângulo
+                    vec2 halfAxes = max(uSize * 0.5, vec2(0.04));
+                    float r = uCornerRadius * min(halfAxes.x, halfAxes.y) * 2.0;
+                    sdf = sdRoundedBox(rp, halfAxes, r);
+                } else if (uMaskType == 5) {
+                    // Coração
+                    vec2 halfAxes = max(uSize * 0.5, vec2(0.05));
+                    vec2 hp = vec2(rp.x / halfAxes.x, -rp.y / halfAxes.y) * 0.75;
+                    sdf = sdHeart(hp) * min(halfAxes.x, halfAxes.y);
+                } else {
+                    // Estrela
+                    vec2 halfAxes = max(uSize * 0.5, vec2(0.05));
+                    vec2 sp = vec2(rp.x / halfAxes.x, -rp.y / halfAxes.y);
+                    sdf = sdStar5(sp, 0.95, 0.42) * min(halfAxes.x, halfAxes.y);
+                }
+
+                float alpha = 1.0 - smoothstep(-uFeather, uFeather, sdf);
+                if (uInvert > 0.5) alpha = 1.0 - alpha;
+                gl_FragColor = vec4(src.rgb, src.a * clamp(alpha, 0.0, 1.0));
+            }
+        """
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class VideoFxGlEffect(
+    private val effects: List<String>
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return VideoFxShaderProgram(useHdr = useHdr, effects = effects)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class VideoFxShaderProgram(
+    useHdr: Boolean,
+    private val effects: List<String>
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val glProgram: GlProgram
+    private var firstFrameUs: Long = C.TIME_UNSET
+
+    init {
+        try {
+            glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        return Size(inputWidth.coerceAtLeast(2), inputHeight.coerceAtLeast(2))
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        if (firstFrameUs == C.TIME_UNSET) firstFrameUs = presentationTimeUs
+        val localUs = (presentationTimeUs - firstFrameUs).coerceAtLeast(0L)
+        val fx = VideoFxEvaluator.evaluate(effects, localUs)
+        try {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform("uShakeOffset", floatArrayOf(fx.shakeOffsetXFraction, -fx.shakeOffsetYFraction))
+            glProgram.setFloatUniform("uZoom", fx.zoomMultiplier.coerceIn(1.0f, 1.35f))
+            glProgram.setFloatUniform("uStrobe", fx.strobeAlpha.coerceIn(0f, 0.8f))
+            glProgram.setFloatUniform("uGlitch", fx.glitchStrength.coerceIn(0f, 1f))
+            glProgram.setFloatUniform("uVhs", fx.vhsStrength.coerceIn(0f, 1f))
+            glProgram.setFloatUniform("uDreamy", fx.dreamyStrength.coerceIn(0f, 1f))
+            glProgram.setFloatUniform("uNoir", fx.noirStrength.coerceIn(0f, 1f))
+            glProgram.setFloatUniform("uNeon", fx.neonStrength.coerceIn(0f, 1f))
+            glProgram.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            #version 100
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            #version 100
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform vec2 uShakeOffset;
+            uniform float uZoom;
+            uniform float uStrobe;
+            uniform float uGlitch;
+            uniform float uVhs;
+            uniform float uDreamy;
+            uniform float uNoir;
+            uniform float uNeon;
+            varying vec2 vTexSamplingCoord;
+
+            void main() {
+                vec2 uv = (vTexSamplingCoord - vec2(0.5)) / max(uZoom, 1.0) + vec2(0.5) - uShakeOffset;
+                uv = clamp(uv, vec2(0.0), vec2(1.0));
+                vec4 base = texture2D(uTexSampler, uv);
+                vec3 col = base.rgb;
+
+                if (uGlitch > 0.01) {
+                    float shift = 0.014 * uGlitch;
+                    float r = texture2D(uTexSampler, clamp(uv + vec2(shift, 0.0), vec2(0.0), vec2(1.0))).r;
+                    float b = texture2D(uTexSampler, clamp(uv - vec2(shift, 0.0), vec2(0.0), vec2(1.0))).b;
+                    col = vec3(r, col.g, b);
+                }
+
+                if (uVhs > 0.01) {
+                    float scan = 0.90 + 0.10 * sin(uv.y * 420.0);
+                    col *= scan;
+                    col = mix(col, vec3(col.r * 1.08 + 0.04, col.g * 1.02 + 0.02, col.b * 0.88 + 0.03), uVhs * 0.55);
+                }
+
+                if (uDreamy > 0.01) {
+                    col = mix(col, col * 1.06 + vec3(0.08, 0.05, 0.07), uDreamy * 0.6);
+                }
+
+                if (uNoir > 0.01) {
+                    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+                    float contrastLum = clamp((lum - 0.5) * 1.35 + 0.5, 0.0, 1.0);
+                    vec2 d = uv - vec2(0.5);
+                    float vig = clamp(1.0 - dot(d, d) * 1.3, 0.25, 1.0);
+                    col = mix(col, vec3(contrastLum * vig), uNoir);
+                }
+
+                if (uNeon > 0.01) {
+                    vec3 tint = mix(vec3(0.0, 0.85, 0.96), vec3(0.66, 0.33, 0.97), uv.y);
+                    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+                    col = mix(col, col * 1.2 + tint * (0.18 + lum * 0.15), uNeon * 0.45);
+                }
+
+                if (uStrobe > 0.01) {
+                    col = mix(col, vec3(1.0), uStrobe);
+                }
+
+                gl_FragColor = vec4(clamp(col, 0.0, 1.0), base.a);
+            }
+        """
+    }
+}
+
+

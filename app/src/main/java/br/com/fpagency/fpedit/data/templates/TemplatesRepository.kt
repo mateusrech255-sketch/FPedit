@@ -43,7 +43,8 @@ data class VideoTemplate(
     val authorName: String = "FP Agency",
     val authorAvatar: String? = null,
     val resolution: String = "1080p",
-    val fps: Int = 30
+    val fps: Int = 30,
+    val authorUid: String? = null
 ) {
     val durationFormatted: String
         get() {
@@ -95,6 +96,7 @@ interface TemplatesRepository {
     val templatesUpdates: Flow<Unit>
     suspend fun getTemplates(): Result<List<VideoTemplate>>
     fun publishTemplate(request: PublishTemplateRequest): Flow<PublishTemplateState>
+    suspend fun deleteTemplate(templateId: String): Result<Unit>
 }
 
 @Singleton
@@ -177,6 +179,33 @@ class FirebaseTemplatesRepository @Inject constructor(
         }
     }
 
+    override suspend fun deleteTemplate(templateId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val storage = firebaseStorage
+            ?: return@withContext Result.failure(
+                IllegalStateException("Firebase Storage não inicializado neste build.")
+            )
+
+        try {
+            val fileRef = storage.reference.child(templateId)
+            fileRef.delete().await()
+            _templatesUpdates.tryEmit(Unit)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is StorageException) {
+                Log.e(
+                    TAG,
+                    "StorageException ao excluir $templateId: errorCode=${e.errorCode}, http=${e.httpResultCode}, msg=${e.message}",
+                    e
+                )
+            } else {
+                Log.e(TAG, "Erro ao excluir modelo $templateId: ${e.message}", e)
+            }
+            Result.failure(IllegalStateException(mapStorageError(e), e))
+        }
+    }
+
     override fun publishTemplate(request: PublishTemplateRequest): Flow<PublishTemplateState> = callbackFlow {
         val storage = firebaseStorage
         if (storage == null) {
@@ -227,7 +256,7 @@ class FirebaseTemplatesRepository @Inject constructor(
         }
         val clipsCount = request.clipsCount.coerceAtLeast(1)
         val durationSeconds = request.durationSeconds.coerceAtLeast(1)
-        val fps = request.fps.coerceIn(24, 60)
+        val fps = request.fps.coerceIn(24, 144)
         val resolution = request.resolution.trim().ifBlank { "1080p" }
         val cleanDescription = request.description.trim().take(240)
         val cleanAuthorName = request.authorName.trim().ifBlank { "Recrutador FP Agency" }
@@ -404,6 +433,7 @@ class FirebaseTemplatesRepository @Inject constructor(
         val authorName = metadata.customString("authorName") ?: "FP Agency"
         val authorAvatar = metadata.customString("authorAvatar")
             ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        val authorUid = metadata.customString("authorUid")
         val resolution = metadata.customString("resolution") ?: "1080p"
         val fps = metadata.customInt("fps")?.coerceIn(24, 60) ?: 30
 
@@ -419,7 +449,8 @@ class FirebaseTemplatesRepository @Inject constructor(
             authorName = authorName,
             authorAvatar = authorAvatar,
             resolution = resolution,
-            fps = fps
+            fps = fps,
+            authorUid = authorUid
         )
     }
 

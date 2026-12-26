@@ -85,13 +85,15 @@ fun TemplatesScreen(
         TemplatePreviewDialog(
             template = previewTemplate,
             isCreatingProject = uiState.isCreatingProject,
+            currentUserId = uiState.currentUserId,
             onDismiss = viewModel::closePreview,
             onUseTemplate = {
                 viewModel.onUseTemplateClicked(
                     template = previewTemplate,
                     activityContext = context.findActivityContext()
                 )
-            }
+            },
+            onDeleteTemplate = viewModel::deleteTemplate
         )
     }
 

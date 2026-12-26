@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.fpagency.fpedit.core.auth.AuthRepository
 import br.com.fpagency.fpedit.core.auth.AuthState
+import br.com.fpagency.fpedit.core.hardware.HardwareAccelerationManager
 import br.com.fpagency.fpedit.data.media.ThumbnailRepository
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
 import br.com.fpagency.fpedit.data.project.ProjectRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 
@@ -26,11 +29,13 @@ class MeViewModel @Inject constructor(
     private val projectRepository: ProjectRepository,
     private val thumbnailRepository: ThumbnailRepository,
     private val authRepository: AuthRepository,
+    private val hardwareAccelerationManager: HardwareAccelerationManager,
     @param:ApplicationContext private val context: Context
 ) : ViewModel() {
 
     private data class LocalActionState(
         val cacheSizeBytes: Long = 0L,
+        val hardwareSummary: String = "",
         val isClearingCache: Boolean = false,
         val feedbackMessage: String? = null
     )
@@ -62,6 +67,7 @@ class MeViewModel @Inject constructor(
             cacheSizeBytes = local.cacheSizeBytes,
             cacheSizeFormatted = formatBytes(local.cacheSizeBytes),
             appVersion = appVersion,
+            hardwareSummary = local.hardwareSummary,
             isClearingCache = local.isClearingCache,
             feedbackMessage = local.feedbackMessage
         )
@@ -73,6 +79,14 @@ class MeViewModel @Inject constructor(
 
     init {
         refreshCacheSize()
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                runCatching { hardwareAccelerationManager.capabilities.formatSummaryLine() }.getOrDefault("")
+            }
+            if (summary.isNotBlank()) {
+                localActionState.update { it.copy(hardwareSummary = summary) }
+            }
+        }
     }
 
     fun refreshCacheSize() {

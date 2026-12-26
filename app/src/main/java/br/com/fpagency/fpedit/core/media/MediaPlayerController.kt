@@ -15,6 +15,7 @@ interface MediaPlayerController {
     fun play()
     fun pause()
     fun seekTo(positionUs: Long)
+    fun setScrubbing(isScrubbing: Boolean) {}
     fun setMediaItems(uris: List<String>)
     fun syncWithProject(project: Project) {}
     fun release()

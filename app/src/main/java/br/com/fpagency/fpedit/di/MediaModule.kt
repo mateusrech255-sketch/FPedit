@@ -1,6 +1,7 @@
 package br.com.fpagency.fpedit.di
 
 import android.content.Context
+import br.com.fpagency.fpedit.core.hardware.HardwareAccelerationManager
 import br.com.fpagency.fpedit.core.media.Media3PlayerControllerImpl
 import br.com.fpagency.fpedit.core.media.MediaPlayerController
 import br.com.fpagency.fpedit.data.media.AndroidSpeechTranscriber
@@ -36,8 +37,9 @@ object MediaModule {
     @Provides
     @Singleton
     fun provideThumbnailRepository(
-        @ApplicationContext context: Context
-    ): ThumbnailRepository = ThumbnailRepository(context)
+        @ApplicationContext context: Context,
+        hardwareAccelerationManager: HardwareAccelerationManager
+    ): ThumbnailRepository = ThumbnailRepository(context, hardwareAccelerationManager)
 
     @Provides
     @Singleton
@@ -46,12 +48,14 @@ object MediaModule {
     @Provides
     @Singleton
     fun provideSpeechTranscriber(
-        @ApplicationContext context: Context
-    ): SpeechTranscriber = AndroidSpeechTranscriber(context)
+        @ApplicationContext context: Context,
+        hardwareAccelerationManager: HardwareAccelerationManager
+    ): SpeechTranscriber = AndroidSpeechTranscriber(context, hardwareAccelerationManager)
 
     @Provides
     @Singleton
     fun provideVideoToAudioConverter(
-        @ApplicationContext context: Context
-    ): VideoToAudioConverter = AndroidVideoToAudioConverter(context)
+        @ApplicationContext context: Context,
+        hardwareAccelerationManager: HardwareAccelerationManager
+    ): VideoToAudioConverter = AndroidVideoToAudioConverter(context, hardwareAccelerationManager)
 }

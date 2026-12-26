@@ -1,7 +1,10 @@
 package br.com.fpagency.fpedit.feature.export
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,11 +56,13 @@ fun ExportScreen(
     projectId: String,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateHome: () -> Unit = {},
     viewModel: ExportViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(projectId) {
         if (uiState.project == null || uiState.project?.id != projectId) {
@@ -229,6 +234,7 @@ fun ExportScreen(
                 ExportSuccessDialog(
                     outputUriString = currentExportState.outputUriString,
                     publishState = uiState.publishState,
+                    qualitySummary = "${uiState.settings.resolution.uppercase()} • ${uiState.settings.frameRate}fps • Salvo na Galeria",
                     onBackToEditor = {
                         viewModel.cancelExport()
                         onNavigateBack()
@@ -243,9 +249,55 @@ fun ExportScreen(
                         } catch (_: Exception) {
                         }
                     },
-                    onPublishAsTemplate = viewModel::openPublishTemplateSheet
+                    onShareToApp = { targetPackage ->
+                        shareExportedVideo(
+                            context = context,
+                            outputUriString = currentExportState.outputUriString,
+                            targetPackage = targetPackage,
+                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                        )
+                    },
+                    onPublishAsTemplate = viewModel::openPublishTemplateSheet,
+                    onNavigateHome = {
+                        viewModel.cancelExport()
+                        onNavigateHome()
+                    }
                 )
             }
         }
     }
 }
+
+private fun shareExportedVideo(
+    context: Context,
+    outputUriString: String,
+    targetPackage: String?,
+    onMessage: (String) -> Unit
+) {
+    runCatching {
+        val uri = Uri.parse(outputUriString)
+        val baseIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (targetPackage != null) {
+            val directed = Intent(baseIntent).setPackage(targetPackage)
+            if (directed.resolveActivity(context.packageManager) != null) {
+                context.startActivity(directed)
+                return
+            }
+            if (targetPackage == "com.zhiliaoapp.musically") {
+                val alt = Intent(baseIntent).setPackage("com.ss.android.ugc.trill")
+                if (alt.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(alt)
+                    return
+                }
+            }
+        }
+        context.startActivity(Intent.createChooser(baseIntent, "Compartilhar vídeo"))
+    }.onFailure {
+        onMessage("Não foi possível abrir o compartilhamento.")
+    }
+}
+

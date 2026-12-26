@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,7 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,19 +39,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
-    viewModel: InboxViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShowMessage: (String) -> Unit = {},
+    viewModel: InboxViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is InboxEvent.ShowMessage -> onShowMessage(event.message)
+            }
+        }
+    }
 
     uiState.selectedAviso?.let { selected ->
         AvisoDetailDialog(
             aviso = selected,
-            onDismiss = { viewModel.dismissDetail() }
+            onDismiss = viewModel::dismissDetail
         )
     }
 
@@ -59,7 +71,7 @@ fun InboxScreen(
             .fillMaxSize()
             .background(Color(0xFF0A0B0E))
     ) {
-        // Top Header
+        // Cabeçalho da aba Inbox
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -107,12 +119,14 @@ fun InboxScreen(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 if (uiState.unreadCount > 0) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFF00D8F5).copy(alpha = 0.16f),
-                        modifier = Modifier.padding(end = 6.dp)
+                        color = Color(0xFF00D8F5).copy(alpha = 0.16f)
                     ) {
                         Text(
                             text = "${uiState.unreadCount} não lido(s)",
@@ -122,10 +136,26 @@ fun InboxScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
+
+                    IconButton(
+                        onClick = viewModel::markAllAsRead,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF151720))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = "Marcar todos como lidos",
+                            tint = Color(0xFF00D8F5),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 IconButton(
-                    onClick = { viewModel.refresh() },
+                    onClick = viewModel::refresh,
+                    enabled = !uiState.isRefreshing,
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
@@ -133,7 +163,7 @@ fun InboxScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Atualizar",
+                        contentDescription = "Atualizar avisos",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
@@ -143,11 +173,11 @@ fun InboxScreen(
 
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
-            onRefresh = { viewModel.refresh() },
+            onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize()
         ) {
             when {
-                uiState.isLoading -> {
+                uiState.isLoading && uiState.avisos.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -159,10 +189,10 @@ fun InboxScreen(
                         )
                     }
                 }
-                uiState.errorMessage != null && uiState.avisos.isEmpty() -> {
+                !uiState.errorMessage.isNullOrBlank() && uiState.avisos.isEmpty() -> {
                     ErrorInboxState(
-                        errorMessage = uiState.errorMessage ?: "Erro ao carregar",
-                        onRetry = { viewModel.refresh() },
+                        errorMessage = uiState.errorMessage.orEmpty(),
+                        onRetry = viewModel::refresh,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

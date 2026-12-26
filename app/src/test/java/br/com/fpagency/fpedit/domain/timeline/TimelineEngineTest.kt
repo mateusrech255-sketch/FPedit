@@ -323,4 +323,76 @@ class TimelineEngineTest {
         assertTrue(left.text.isNotBlank())
         assertTrue(right.text.isNotBlank())
     }
+
+    @Test
+    fun `persistent TextOverlay auto-syncs with video duration changes and clears on manual edit`() {
+        val clip1 = VideoClip(
+            id = "v1",
+            sourceUri = "content://video/1",
+            startPositionUs = 0L,
+            sourceStartUs = 0L,
+            sourceEndUs = 5_000_000L,
+            durationUs = 5_000_000L,
+            playbackSpeed = 1f,
+            volume = 1f,
+            rotation = 0
+        )
+        engine.addClip(trackId, clip1)
+
+        val textTrackId = "text-track"
+        val textTrack = TimelineTrack(
+            id = textTrackId,
+            projectId = "proj_1",
+            type = TrackType.TEXT,
+            name = "Texto",
+            clips = emptyList(),
+            isMuted = false,
+            isVisible = true,
+            volume = 1f,
+            order = 3
+        )
+        val persistentText = br.com.fpagency.fpedit.domain.model.TextOverlay(
+            id = "t1",
+            content = "Duradouro",
+            startPositionUs = 0L,
+            durationUs = 5_000_000L,
+            fontSize = 24f,
+            color = "#FFFFFF",
+            positionX = 0.5f,
+            positionY = 0.5f,
+            animation = "fade",
+            isPersistent = true
+        )
+        engine.addClipOrCreateTrack(textTrackId, textTrack, persistentText)
+
+        // Add second video clip -> persistent text extends to 12s
+        val clip2 = clip1.copy(id = "v2", startPositionUs = 5_000_000L, sourceEndUs = 7_000_000L, durationUs = 7_000_000L)
+        engine.addClip(trackId, clip2)
+        var syncedText = engine.currentProject.tracks.first { it.id == textTrackId }.clips.single()
+            as br.com.fpagency.fpedit.domain.model.TextOverlay
+        assertEquals(0L, syncedText.startPositionUs)
+        assertEquals(12_000_000L, syncedText.durationUs)
+        assertTrue(syncedText.isPersistent)
+
+        // Remove second video clip -> persistent text shrinks back to 5s
+        engine.removeClip(trackId, "v2")
+        syncedText = engine.currentProject.tracks.first { it.id == textTrackId }.clips.single()
+            as br.com.fpagency.fpedit.domain.model.TextOverlay
+        assertEquals(0L, syncedText.startPositionUs)
+        assertEquals(5_000_000L, syncedText.durationUs)
+
+        // Manual move disables persistent mode
+        engine.moveClip(textTrackId, "t1", 1_000_000L)
+        syncedText = engine.currentProject.tracks.first { it.id == textTrackId }.clips.single()
+            as br.com.fpagency.fpedit.domain.model.TextOverlay
+        assertEquals(1_000_000L, syncedText.startPositionUs)
+        assertEquals(false, syncedText.isPersistent)
+
+        // Undo restores persistent mode and startPositionUs = 0L
+        engine.undo()
+        syncedText = engine.currentProject.tracks.first { it.id == textTrackId }.clips.single()
+            as br.com.fpagency.fpedit.domain.model.TextOverlay
+        assertEquals(0L, syncedText.startPositionUs)
+        assertTrue(syncedText.isPersistent)
+    }
 }

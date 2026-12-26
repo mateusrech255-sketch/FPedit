@@ -31,6 +31,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import android.net.Uri
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Adjust
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Block
@@ -53,17 +55,24 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Flare
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NoiseAware
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Thermostat
@@ -143,16 +152,22 @@ import br.com.fpagency.fpedit.domain.model.CaptionTemplate
 import br.com.fpagency.fpedit.domain.model.CaptionTemplateCatalog
 import br.com.fpagency.fpedit.domain.model.ImageAdjustments
 import br.com.fpagency.fpedit.domain.model.OverlayClip
+import br.com.fpagency.fpedit.domain.model.SpeedCurvePreset
 import br.com.fpagency.fpedit.domain.model.SubtitleClip
 import br.com.fpagency.fpedit.domain.model.TextOverlay
 import br.com.fpagency.fpedit.domain.model.VideoClip
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val CapCutCyan = Color(0xFF00D8F5)
-private val CapCutPanelBg = Color(0xFF151519)
-private val CapCutCardBg = Color(0xFF202027)
+internal val CapCutCyan = Color(0xFF00D8F5)
+internal val CapCutPanelBg = Color(0xFF151519)
+internal val CapCutCardBg = Color(0xFF202027)
 
 @Composable
 fun ExitEditorDialog(
@@ -216,7 +231,7 @@ fun ExportQualityPopover(
     var selectedFps by remember(currentFrameRate) { mutableIntStateOf(currentFrameRate) }
 
     val resolutions = listOf("720p", "1080p", "2K", "4K")
-    val frameRates = listOf(24, 25, 30, 50, 60)
+    val frameRates = listOf(24, 25, 30, 50, 60, 90, 120, 144)
 
     val baseBitrateMbps = when {
         selectedRes.equals("4K", ignoreCase = true) -> 35
@@ -224,7 +239,12 @@ fun ExportQualityPopover(
         selectedRes.equals("720p", ignoreCase = true) -> 6
         else -> 12
     }
-    val effectiveBitrate = if (selectedFps >= 50) (baseBitrateMbps * 1.35f).toInt() else baseBitrateMbps
+    val effectiveBitrate = when {
+        selectedFps >= 120 -> (baseBitrateMbps * 1.9f).toInt()
+        selectedFps >= 90 -> (baseBitrateMbps * 1.6f).toInt()
+        selectedFps >= 50 -> (baseBitrateMbps * 1.35f).toInt()
+        else -> baseBitrateMbps
+    }
     val estimatedBytes = ExportEstimator.calculateSizeBytes(effectiveBitrate, durationUs.coerceAtLeast(1_000_000L))
     val estimatedMb = estimatedBytes / (1024.0 * 1024.0)
 
@@ -239,7 +259,11 @@ fun ExportQualityPopover(
         25 -> "Padrão de transmissão PAL"
         30 -> "Reprodução fluida padrão para vídeos"
         50 -> "Alta fluidez para cenas com movimento"
-        else -> "Reprodução ultra suave para jogos e esportes"
+        60 -> "Reprodução ultra suave para jogos e esportes"
+        90 -> "Alta taxa 90fps para telas fluidas"
+        120 -> "Fluidez extrema 120Hz/120fps para ação e slow-mo"
+        144 -> "Máxima fluidez 144fps para telas e jogos high-refresh"
+        else -> "Reprodução suave em alta taxa de quadros"
     }
 
     Popup(
@@ -344,6 +368,7 @@ fun ExportQualityPopover(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF25252D))
+                            .horizontalScroll(rememberScrollState())
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -351,14 +376,14 @@ fun ExportQualityPopover(
                             val isSelected = selectedFps == fps
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .widthIn(min = 42.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isSelected) CapCutCyan else Color.Transparent)
                                     .clickable {
                                         selectedFps = fps
                                         onSelectQuality(selectedRes, fps)
                                     }
-                                    .padding(vertical = 7.dp),
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -407,10 +432,11 @@ fun ExportQualityPopover(
 }
 
 @Composable
-private fun InlinePanelHeader(
+internal fun InlinePanelHeader(
     title: String,
     subtitle: String? = null,
     onCancel: (() -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
     onConfirm: () -> Unit,
     confirmEnabled: Boolean = true
 ) {
@@ -419,17 +445,30 @@ private fun InlinePanelHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (onCancel != null) {
-            IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Cancelar",
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(18.dp)
-                )
+        when {
+            onCancel != null -> {
+                IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cancelar",
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-        } else {
-            Spacer(modifier = Modifier.width(30.dp))
+            onReset != null -> {
+                IconButton(onClick = onReset, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = "Redefinir",
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            else -> {
+                Spacer(modifier = Modifier.width(30.dp))
+            }
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -470,64 +509,158 @@ fun SpeedControlBar(
     sourceDurationUs: Long,
     onSpeedChanged: (Float) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showCurveTab: Boolean = true,
+    onApplySpeedCurvePreset: (SpeedCurvePreset) -> Unit = {}
 ) {
-    var sliderSpeed by remember(currentSpeed) { mutableFloatStateOf(currentSpeed.coerceIn(0.5f, 2.0f)) }
+    var modeTab by remember { mutableIntStateOf(0) } // 0 = Normal, 1 = Curva
+    var sliderSpeed by remember(currentSpeed) { mutableFloatStateOf(currentSpeed.coerceIn(0.25f, 4.0f)) }
     val oldDurationUs = (sourceDurationUs / currentSpeed.coerceAtLeast(0.1f)).toLong()
     val newDurationUs = (sourceDurationUs / sliderSpeed.coerceAtLeast(0.1f)).toLong()
-    val durationLabel = String.format(
-        Locale.ROOT,
-        "%.2fx  •  %.1fs → %.1fs",
-        sliderSpeed,
-        oldDurationUs / 1_000_000f,
-        newDurationUs / 1_000_000f
-    )
+    val durationLabel = if (modeTab == 0) {
+        String.format(
+            Locale.ROOT,
+            "%.2fx  •  %.1fs → %.1fs",
+            sliderSpeed,
+            oldDurationUs / 1_000_000f,
+            newDurationUs / 1_000_000f
+        )
+    } else {
+        "Rampas dinâmicas em 1 toque"
+    }
 
     Surface(
         color = CapCutPanelBg,
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             InlinePanelHeader(
-                title = "Velocidade Normal",
+                title = if (modeTab == 0) "Velocidade Normal" else "Curva de Velocidade",
                 subtitle = durationLabel,
                 onConfirm = onClose
             )
 
-            Slider(
-                value = sliderSpeed,
-                onValueChange = { sliderSpeed = it },
-                onValueChangeFinished = { onSpeedChanged(sliderSpeed) },
-                valueRange = 0.5f..2.0f,
-                colors = SliderDefaults.colors(
-                    thumbColor = CapCutCyan,
-                    activeTrackColor = CapCutCyan,
-                    inactiveTrackColor = Color(0xFF32323D)
-                )
-            )
+            if (showCurveTab) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Normal", "Curva (Ramp)").forEachIndexed { idx, label ->
+                        val selected = modeTab == idx
+                        FilterChip(
+                            selected = selected,
+                            onClick = { modeTab = idx },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CapCutCyan,
+                                selectedLabelColor = Color(0xFF061318),
+                                containerColor = CapCutCardBg,
+                                labelColor = Color.White
+                            ),
+                            label = { Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                        )
+                    }
+                }
+            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { preset ->
-                    val isSelected = abs(sliderSpeed - preset) < 0.04f
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            sliderSpeed = preset
-                            onSpeedChanged(preset)
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CapCutCyan,
-                            selectedLabelColor = Color.Black,
-                            containerColor = CapCutCardBg,
-                            labelColor = Color.White
-                        ),
-                        label = { Text("${preset}x", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+            if (modeTab == 0) {
+                Slider(
+                    value = sliderSpeed,
+                    onValueChange = { sliderSpeed = it },
+                    onValueChangeFinished = { onSpeedChanged(sliderSpeed) },
+                    valueRange = 0.25f..4.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CapCutCyan,
+                        activeTrackColor = CapCutCyan,
+                        inactiveTrackColor = Color(0xFF32323D)
                     )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { preset ->
+                        val isSelected = abs(sliderSpeed - preset) < 0.04f
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                sliderSpeed = preset
+                                onSpeedChanged(preset)
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CapCutCyan,
+                                selectedLabelColor = Color.Black,
+                                containerColor = CapCutCardBg,
+                                labelColor = Color.White
+                            ),
+                            label = { Text("${preset}x", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SpeedCurvePreset.entries.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CapCutCardBg,
+                            modifier = Modifier
+                                .width(104.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(0.8.dp, Color(0xFF2B2E3B), RoundedCornerShape(12.dp))
+                                .clickable { onApplySpeedCurvePreset(preset) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(28.dp)
+                                ) {
+                                    val path = Path()
+                                    val segs = preset.segmentRatiosAndSpeeds
+                                    var xAcc = 0f
+                                    segs.forEachIndexed { i, (ratio, spd) ->
+                                        val normY = 1f - ((spd - 0.25f) / 3.0f).coerceIn(0f, 1f)
+                                        val px = xAcc * size.width
+                                        val py = normY * size.height
+                                        val endX = (xAcc + ratio) * size.width
+                                        if (i == 0) {
+                                            path.moveTo(px, py)
+                                        } else {
+                                            path.lineTo(px, py)
+                                        }
+                                        path.lineTo(endX, py)
+                                        xAcc += ratio
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = CapCutCyan,
+                                        style = Stroke(width = 2.dp.toPx())
+                                    )
+                                }
+                                Text(
+                                    text = preset.label,
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -543,7 +676,7 @@ fun VolumeControlBar(
     modifier: Modifier = Modifier
 ) {
     var sliderVol by remember(currentVolume, isMuted) {
-        mutableFloatStateOf(if (isMuted) 0f else currentVolume.coerceIn(0f, 2f))
+        mutableFloatStateOf(if (isMuted) 0f else currentVolume.coerceIn(0f, 10f))
     }
 
     Surface(
@@ -553,28 +686,36 @@ fun VolumeControlBar(
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             InlinePanelHeader(
                 title = "Volume",
-                subtitle = "${(sliderVol * 100).toInt()}%",
+                subtitle = "${(sliderVol * 100).toInt()}%${if (sliderVol > 1.0f) " (Boost)" else ""}",
+                onReset = {
+                    sliderVol = 1.0f
+                    onVolumeChanged(1.0f)
+                },
                 onConfirm = onClose
             )
 
             Slider(
                 value = sliderVol,
-                onValueChange = { sliderVol = it },
-                onValueChangeFinished = { onVolumeChanged(sliderVol) },
-                valueRange = 0f..2f,
+                onValueChange = {
+                    sliderVol = it
+                    onVolumeChanged(it)
+                },
+                valueRange = 0f..10f,
                 colors = SliderDefaults.colors(
-                    thumbColor = CapCutCyan,
-                    activeTrackColor = CapCutCyan,
+                    thumbColor = if (sliderVol > 1.0f) Color(0xFFFFD600) else CapCutCyan,
+                    activeTrackColor = if (sliderVol > 1.0f) Color(0xFFFFD600) else CapCutCyan,
                     inactiveTrackColor = Color(0xFF32323D)
                 )
             )
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(0f, 0.5f, 1.0f, 1.5f, 2.0f).forEach { preset ->
-                    val isSelected = abs(sliderVol - preset) < 0.05f
+                listOf(0f, 1.0f, 2.0f, 5.0f, 10.0f).forEach { preset ->
+                    val isSelected = abs(sliderVol - preset) < 0.12f
                     FilterChip(
                         selected = isSelected,
                         onClick = {
@@ -582,7 +723,7 @@ fun VolumeControlBar(
                             onVolumeChanged(preset)
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CapCutCyan,
+                            selectedContainerColor = if (preset > 1.0f) Color(0xFFFFD600) else CapCutCyan,
                             selectedLabelColor = Color.Black,
                             containerColor = CapCutCardBg,
                             labelColor = Color.White
@@ -593,8 +734,7 @@ fun VolumeControlBar(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                        },
-                        modifier = Modifier.weight(1f)
+                        }
                     )
                 }
             }
@@ -684,6 +824,12 @@ fun AudioCategoryDock(
     onToggleRecording: () -> Unit,
     onOpenVolumePanel: () -> Unit,
     onToggleMuteAudio: () -> Unit,
+    onOpenBeatsPanel: () -> Unit = {},
+    onOpenNoiseReductionPanel: () -> Unit = {},
+    onOpenVoiceIsolationPanel: () -> Unit = {},
+    onOpenLinkPanel: () -> Unit = {},
+    onOpenFadePanel: () -> Unit = {},
+    onSmartDuckingClick: () -> Unit = {},
     onDeleteSelectedAudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -709,6 +855,12 @@ fun AudioCategoryDock(
             tintOverride = if (isRecording) Color(0xFFFF5252) else null,
             onClick = onToggleRecording
         )
+        ContextualToolItem(
+            icon = Icons.Rounded.AutoAwesome,
+            label = "Auto-Duck",
+            enabled = true,
+            onClick = onSmartDuckingClick
+        )
         if (selectedAudioClip != null) {
             ContextualToolItem(
                 icon = Icons.AutoMirrored.Rounded.VolumeUp,
@@ -716,6 +868,41 @@ fun AudioCategoryDock(
                 enabled = true,
                 isActive = activeSubPanel == "volume",
                 onClick = onOpenVolumePanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.Gradient,
+                label = "Fade",
+                enabled = true,
+                isActive = activeSubPanel == "audio_fade" || selectedAudioClip.fadeInUs > 0L || selectedAudioClip.fadeOutUs > 0L,
+                onClick = onOpenFadePanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.GraphicEq,
+                label = "Ritmos",
+                enabled = true,
+                isActive = activeSubPanel == "beats" || selectedAudioClip.beatMarkers.isNotEmpty(),
+                onClick = onOpenBeatsPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.NoiseAware,
+                label = "Redução ruído",
+                enabled = true,
+                isActive = activeSubPanel == "noise_reduction" || selectedAudioClip.audioEnhancement.noiseReductionEnabled,
+                onClick = onOpenNoiseReductionPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.RecordVoiceOver,
+                label = "Isolar voz",
+                enabled = true,
+                isActive = activeSubPanel == "voice_isolation" || selectedAudioClip.audioEnhancement.voiceIsolationMode != br.com.fpagency.fpedit.domain.model.VoiceIsolationMode.NONE,
+                onClick = onOpenVoiceIsolationPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.Link,
+                label = "Vincular",
+                enabled = true,
+                isActive = activeSubPanel == "link" || selectedAudioClip.linkGroupId != null,
+                onClick = onOpenLinkPanel
             )
             ContextualToolItem(
                 icon = if (selectedAudioClip.isMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
@@ -826,7 +1013,9 @@ fun TextCategoryDock(
     onEditTextClick: () -> Unit,
     onAutoSubtitlesClick: () -> Unit,
     onDeleteSelectedText: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTogglePersistentText: () -> Unit = {},
+    onOpenStickersClick: () -> Unit = {}
 ) {
     CapCutLevel2Dock(onBackClick = onBackClick, modifier = modifier) {
         ContextualToolItem(
@@ -834,6 +1023,12 @@ fun TextCategoryDock(
             label = "Adicionar texto",
             enabled = true,
             onClick = onAddTextClick
+        )
+        ContextualToolItem(
+            icon = Icons.Rounded.EmojiEmotions,
+            label = "Stickers",
+            enabled = true,
+            onClick = onOpenStickersClick
         )
         ContextualToolItem(
             icon = Icons.Rounded.AutoAwesome,
@@ -849,6 +1044,13 @@ fun TextCategoryDock(
                 onClick = onEditTextClick
             )
             ContextualToolItem(
+                icon = Icons.Rounded.AllInclusive,
+                label = "Todo o vídeo",
+                enabled = true,
+                isActive = selectedText.isPersistent,
+                onClick = onTogglePersistentText
+            )
+            ContextualToolItem(
                 icon = Icons.Rounded.DeleteOutline,
                 label = "Excluir",
                 enabled = true,
@@ -862,22 +1064,30 @@ fun TextCategoryDock(
 fun TextInlineEditorPanel(
     initial: TextOverlay?,
     onCancel: () -> Unit,
-    onConfirm: (content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String) -> Unit,
+    onConfirm: (content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    onLiveUpdate: ((content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String) -> Unit)? = null
+    videoDurationUs: Long = 0L,
+    onLiveUpdate: ((content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit)? = null
 ) {
     var content by remember(initial?.id) { mutableStateOf(initial?.content ?: "") }
     var fontFamily by remember(initial?.id) { mutableStateOf(initial?.fontFamily ?: "sans") }
     var colorHex by remember(initial?.id) { mutableStateOf(initial?.color ?: "#FFFFFF") }
     var hasBackground by remember(initial?.id) { mutableStateOf(initial?.backgroundColor != null) }
     var fontSize by remember(initial?.id) { mutableFloatStateOf(initial?.fontSize ?: 24f) }
-    var durationSec by remember(initial?.id) { mutableFloatStateOf((initial?.durationUs ?: 3_000_000L) / 1_000_000f) }
+    var isPersistent by remember(initial?.id, initial?.isPersistent) { mutableStateOf(initial?.isPersistent ?: false) }
+    var durationSec by remember(initial?.id) {
+        val initialSec = (initial?.durationUs ?: 3_000_000L) / 1_000_000f
+        mutableFloatStateOf(initialSec.coerceIn(0.5f, 15f))
+    }
     var animation by remember(initial?.id) { mutableStateOf(initial?.animation ?: "fade") }
     var styleTab by remember { mutableStateOf("style") } // "font" | "style" | "anim"
 
     val colors = listOf("#FFFFFF", "#FFD700", "#00D8F5", "#FF5252", "#69F0AE", "#FF4081", "#000000")
     val fonts = listOf("sans" to "Padrão", "bold" to "Negrito", "serif" to "Serif", "mono" to "Mono", "cursive" to "Cursiva")
     val animations = listOf("none" to "Nenhuma", "fade" to "Fade", "zoom" to "Zoom", "slide" to "Deslizar")
+
+    fun resolvedDurationUs(): Long =
+        if (isPersistent && videoDurationUs > 0L) videoDurationUs else (durationSec * 1_000_000L).toLong()
 
     fun notifyLive() {
         if (initial != null && content.isNotBlank()) {
@@ -887,8 +1097,9 @@ fun TextInlineEditorPanel(
                 colorHex,
                 if (hasBackground) "#99000000" else null,
                 fontSize,
-                (durationSec * 1_000_000L).toLong(),
-                animation
+                resolvedDurationUs(),
+                animation,
+                isPersistent
             )
         }
     }
@@ -913,8 +1124,9 @@ fun TextInlineEditorPanel(
                             colorHex,
                             if (hasBackground) "#99000000" else null,
                             fontSize,
-                            (durationSec * 1_000_000L).toLong(),
-                            animation
+                            resolvedDurationUs(),
+                            animation,
+                            isPersistent
                         )
                     }
                 }
@@ -938,6 +1150,63 @@ fun TextInlineEditorPanel(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Opção de texto duradouro (estender para todo o vídeo)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isPersistent) Color(0xFF1A2A30) else CapCutCardBg)
+                    .border(
+                        width = 1.dp,
+                        color = if (isPersistent) CapCutCyan.copy(alpha = 0.6f) else Color(0xFF2A2A35),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable {
+                        isPersistent = !isPersistent
+                        notifyLive()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AllInclusive,
+                        contentDescription = null,
+                        tint = if (isPersistent) CapCutCyan else Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Texto duradouro",
+                            color = if (isPersistent) CapCutCyan else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (videoDurationUs > 0L) {
+                                "Estender para todo o vídeo (${formatUsToTimeString(videoDurationUs)})"
+                            } else {
+                                "Estender para todo o vídeo"
+                            },
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+                Switch(
+                    checked = isPersistent,
+                    onCheckedChange = {
+                        isPersistent = it
+                        notifyLive()
+                    }
+                )
+            }
 
             // Abas estilo CapCut: Fonte | Estilo | Animação
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1009,15 +1278,20 @@ fun TextInlineEditorPanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Duração: ${String.format(Locale.ROOT, "%.1fs", durationSec)}",
-                                color = Color.White.copy(alpha = 0.8f),
+                                text = if (isPersistent) {
+                                    "Duração: Todo o vídeo"
+                                } else {
+                                    "Duração: ${String.format(Locale.ROOT, "%.1fs", durationSec)}"
+                                },
+                                color = if (isPersistent) CapCutCyan else Color.White.copy(alpha = 0.8f),
                                 fontSize = 11.sp,
-                                modifier = Modifier.width(84.dp)
+                                modifier = Modifier.width(if (isPersistent) 124.dp else 84.dp)
                             )
                             Slider(
                                 value = durationSec,
                                 onValueChange = { durationSec = it },
                                 onValueChangeFinished = { notifyLive() },
+                                enabled = !isPersistent,
                                 valueRange = 0.5f..15f,
                                 colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
                                 modifier = Modifier.weight(1f)
@@ -1102,9 +1376,17 @@ fun EffectsCategoryDock(
     onOpenFilters: () -> Unit,
     onOpenTransitions: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenAdjust: () -> Unit = {}
+    onOpenAdjust: () -> Unit = {},
+    onOpenVideoFx: () -> Unit = {}
 ) {
     CapCutLevel2Dock(onBackClick = onBackClick, modifier = modifier) {
+        ContextualToolItem(
+            icon = Icons.Rounded.AutoAwesomeMotion,
+            label = "Efeitos FX",
+            enabled = true,
+            isActive = activeSubPanel == "video_fx",
+            onClick = onOpenVideoFx
+        )
         ContextualToolItem(
             icon = Icons.Rounded.AutoAwesome,
             label = "Filtros",
@@ -1113,18 +1395,18 @@ fun EffectsCategoryDock(
             onClick = onOpenFilters
         )
         ContextualToolItem(
-            icon = Icons.Rounded.Tune,
-            label = "Ajustar",
-            enabled = true,
-            isActive = activeSubPanel == "adjust",
-            onClick = onOpenAdjust
-        )
-        ContextualToolItem(
             icon = Icons.AutoMirrored.Rounded.CompareArrows,
             label = "Transições",
             enabled = true,
             isActive = activeSubPanel == "transitions",
             onClick = onOpenTransitions
+        )
+        ContextualToolItem(
+            icon = Icons.Rounded.Tune,
+            label = "Ajustar",
+            enabled = true,
+            isActive = activeSubPanel == "adjust",
+            onClick = onOpenAdjust
         )
     }
 }
@@ -1266,6 +1548,10 @@ fun LayerCategoryDock(
     onBackClick: () -> Unit,
     onAddOverlayMedia: () -> Unit,
     onToggleAdjustPanel: () -> Unit,
+    onOpenOpacityPanel: () -> Unit = {},
+    onOpenMaskPanel: () -> Unit = {},
+    onOpenBackgroundRemovalPanel: () -> Unit = {},
+    onOpenLinkPanel: () -> Unit = {},
     onToggleMuteOverlay: () -> Unit,
     onDeleteSelectedOverlay: () -> Unit,
     modifier: Modifier = Modifier
@@ -1284,6 +1570,34 @@ fun LayerCategoryDock(
                 enabled = true,
                 isActive = activeSubPanel == "layer_adjust",
                 onClick = onToggleAdjustPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.Opacity,
+                label = "Opacidade",
+                enabled = true,
+                isActive = activeSubPanel == "opacity" || selectedOverlay.opacity < 0.995f,
+                onClick = onOpenOpacityPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.Adjust,
+                label = "Mascarar",
+                enabled = true,
+                isActive = activeSubPanel == "mask" || selectedOverlay.mask.isActive(),
+                onClick = onOpenMaskPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.PersonRemove,
+                label = "Remover fundo",
+                enabled = true,
+                isActive = activeSubPanel == "bg_removal" || selectedOverlay.backgroundRemoval.isActive(),
+                onClick = onOpenBackgroundRemovalPanel
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.Link,
+                label = "Vincular",
+                enabled = true,
+                isActive = activeSubPanel == "link" || selectedOverlay.linkGroupId != null,
+                onClick = onOpenLinkPanel
             )
             if (!selectedOverlay.isImage) {
                 ContextualToolItem(
@@ -1366,6 +1680,7 @@ fun SubtitlesCategoryDock(
     onOpenAutoCaptionsSheet: () -> Unit,
     onAddManualSubtitleClick: () -> Unit,
     onOpenSubtitleStyleClick: () -> Unit,
+    onOpenSubtitleSizeClick: () -> Unit = {},
     onOpenBatchEditClick: () -> Unit,
     onSplitSelectedSubtitle: () -> Unit,
     onDuplicateSelectedSubtitle: () -> Unit,
@@ -1394,6 +1709,13 @@ fun SubtitlesCategoryDock(
             enabled = hasSubtitles,
             isActive = activeSubPanel == "subtitle_style",
             onClick = onOpenSubtitleStyleClick
+        )
+        ContextualToolItem(
+            icon = Icons.Rounded.FormatSize,
+            label = "Tamanho",
+            enabled = hasSubtitles,
+            isActive = activeSubPanel == "subtitle_size",
+            onClick = onOpenSubtitleSizeClick
         )
         if (hasSubtitles) {
             ContextualToolItem(
@@ -1896,11 +2218,21 @@ fun SubtitleStyleInlinePanel(
         animation: String?
     ) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialTab: Int = 0,
+    applyToAllExternal: Boolean? = null,
+    onApplyToAllChange: ((Boolean) -> Unit)? = null
 ) {
-    var applyToAll by remember { mutableStateOf(true) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Modelos, 1=Fontes, 2=Estilos, 3=Animações
+    var internalApplyToAll by remember { mutableStateOf(true) }
+    val applyToAll = applyToAllExternal ?: internalApplyToAll
+    val setApplyToAll: (Boolean) -> Unit = { next ->
+        internalApplyToAll = next
+        onApplyToAllChange?.invoke(next)
+    }
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) } // 0=Modelos, 1=Tamanho, 2=Fontes, 3=Estilos, 4=Animações
     val target = selectedSubtitle
+    val currentSize = (target?.fontSize ?: 16f).coerceIn(6f, 48f)
+    val currentY = (target?.positionY ?: 0.84f).coerceIn(0.08f, 0.94f)
 
     Surface(
         color = CapCutPanelBg,
@@ -1913,7 +2245,7 @@ fun SubtitleStyleInlinePanel(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             InlinePanelHeader(
-                title = "Estilo das Legendas",
+                title = if (activeTab == 1) "Tamanho das Legendas" else "Estilo das Legendas",
                 onCancel = onClose,
                 confirmEnabled = true,
                 onConfirm = onClose
@@ -1924,7 +2256,7 @@ fun SubtitleStyleInlinePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { applyToAll = !applyToAll }
+                    .clickable { setApplyToAll(!applyToAll) }
             ) {
                 Icon(
                     imageVector = if (applyToAll) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
@@ -1940,14 +2272,14 @@ fun SubtitleStyleInlinePanel(
                 )
             }
 
-            // Abas estilo CapCut: Modelos | Fontes | Estilos | Animações
+            // Abas estilo CapCut: Modelos | Tamanho | Fontes | Estilos | Animações
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
             ) {
-                listOf("Modelos", "Fontes", "Estilos", "Animações").forEachIndexed { index, label ->
+                listOf("Modelos", "Tamanho", "Fontes", "Estilos", "Animações").forEachIndexed { index, label ->
                     FilterChip(
                         selected = activeTab == index,
                         onClick = { activeTab = index },
@@ -1981,6 +2313,163 @@ fun SubtitleStyleInlinePanel(
                     }
                 }
                 1 -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Controle dedicado de Tamanho com botões - / + / Reset
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Tamanho",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = currentSize.roundToInt().toString(),
+                                color = CapCutCyan,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(24.dp),
+                                textAlign = TextAlign.Center
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CapCutCardBg)
+                                    .clickable {
+                                        val next = (currentSize - 1f).coerceIn(6f, 48f)
+                                        onUpdateStyle(applyToAll, null, null, null, null, null, false, next, null, null)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = "Diminuir tamanho",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Slider(
+                                value = currentSize,
+                                onValueChange = { sz ->
+                                    onUpdateStyle(applyToAll, null, null, null, null, null, false, sz, null, null)
+                                },
+                                valueRange = 6f..48f,
+                                colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CapCutCardBg)
+                                    .clickable {
+                                        val next = (currentSize + 1f).coerceIn(6f, 48f)
+                                        onUpdateStyle(applyToAll, null, null, null, null, null, false, next, null, null)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Aumentar tamanho",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onUpdateStyle(applyToAll, null, null, null, null, null, false, 16f, 0.84f, null)
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = "Redefinir tamanho e posição",
+                                    tint = Color.White.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+
+                        // Presets rápidos de tamanho
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            listOf(
+                                10f to "PP (10)",
+                                13f to "P (13)",
+                                16f to "M (16)",
+                                20f to "G (20)",
+                                26f to "GG (26)",
+                                34f to "Extra (34)"
+                            ).forEach { (presetSize, label) ->
+                                FilterChip(
+                                    selected = abs(currentSize - presetSize) < 0.8f,
+                                    onClick = {
+                                        onUpdateStyle(applyToAll, null, null, null, null, null, false, presetSize, null, null)
+                                    },
+                                    label = { Text(label, fontSize = 10.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CapCutCyan,
+                                        selectedLabelColor = Color.Black,
+                                        containerColor = CapCutCardBg,
+                                        labelColor = Color.White
+                                    ),
+                                    modifier = Modifier.heightIn(max = 28.dp)
+                                )
+                            }
+                        }
+
+                        // Posição vertical na tela + alinhamentos rápidos
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Posição",
+                                color = Color.White.copy(alpha = 0.75f),
+                                fontSize = 11.sp
+                            )
+                            Slider(
+                                value = currentY,
+                                onValueChange = { posY ->
+                                    onUpdateStyle(applyToAll, null, null, null, null, null, false, null, posY, null)
+                                },
+                                valueRange = 0.08f..0.94f,
+                                colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
+                                modifier = Modifier.weight(1f)
+                            )
+                            listOf(
+                                0.18f to "Topo",
+                                0.50f to "Meio",
+                                0.84f to "Base"
+                            ).forEach { (posPreset, label) ->
+                                FilterChip(
+                                    selected = abs(currentY - posPreset) < 0.04f,
+                                    onClick = {
+                                        onUpdateStyle(applyToAll, null, null, null, null, null, false, null, posPreset, null)
+                                    },
+                                    label = { Text(label, fontSize = 10.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CapCutCyan,
+                                        selectedLabelColor = Color.Black,
+                                        containerColor = CapCutCardBg,
+                                        labelColor = Color.White
+                                    ),
+                                    modifier = Modifier.heightIn(max = 26.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                2 -> {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -2010,7 +2499,7 @@ fun SubtitleStyleInlinePanel(
                         }
                     }
                 }
-                2 -> {
+                3 -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -2088,32 +2577,25 @@ fun SubtitleStyleInlinePanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val currentSize = target?.fontSize ?: 18f
-                            Text("Tam ${currentSize.toInt()}", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, modifier = Modifier.width(56.dp))
+                            Text(
+                                text = "Tam ${currentSize.roundToInt()}",
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                                modifier = Modifier.width(56.dp)
+                            )
                             Slider(
                                 value = currentSize,
                                 onValueChange = { sz ->
                                     onUpdateStyle(applyToAll, null, null, null, null, null, false, sz, null, null)
                                 },
-                                valueRange = 12f..28f,
-                                colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
-                                modifier = Modifier.weight(1f)
-                            )
-                            val currentY = target?.positionY ?: 0.84f
-                            Text("Pos", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
-                            Slider(
-                                value = currentY,
-                                onValueChange = { posY ->
-                                    onUpdateStyle(applyToAll, null, null, null, null, null, false, null, posY, null)
-                                },
-                                valueRange = 0.18f..0.88f,
+                                valueRange = 6f..48f,
                                 colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
-                3 -> {
+                4 -> {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -2479,12 +2961,13 @@ fun SubtitlesStripInlinePanel(
 fun SubtitleInlineEditorPanel(
     initial: SubtitleClip?,
     onCancel: () -> Unit,
-    onConfirm: (text: String, durationUs: Long, color: String) -> Unit,
+    onConfirm: (text: String, durationUs: Long, color: String, fontSize: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var text by remember(initial?.id) { mutableStateOf(initial?.text ?: "") }
     var durationSec by remember(initial?.id) { mutableFloatStateOf((initial?.durationUs ?: 2_500_000L) / 1_000_000f) }
     var colorHex by remember(initial?.id) { mutableStateOf(initial?.color ?: "#FFFFFF") }
+    var fontSize by remember(initial?.id) { mutableFloatStateOf((initial?.fontSize ?: 16f).coerceIn(6f, 48f)) }
 
     Surface(
         color = CapCutPanelBg,
@@ -2500,7 +2983,7 @@ fun SubtitleInlineEditorPanel(
                 confirmEnabled = text.isNotBlank(),
                 onConfirm = {
                     if (text.isNotBlank()) {
-                        onConfirm(text, (durationSec * 1_000_000L).toLong(), colorHex)
+                        onConfirm(text, (durationSec * 1_000_000L).toLong(), colorHex, fontSize)
                     }
                 }
             )
@@ -2556,6 +3039,56 @@ fun SubtitleInlineEditorPanel(
                     colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Tamanho: ${fontSize.roundToInt()}",
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 11.sp,
+                    modifier = Modifier.width(74.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(CapCutCardBg)
+                        .clickable { fontSize = (fontSize - 1f).coerceIn(6f, 48f) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Diminuir tamanho",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Slider(
+                    value = fontSize,
+                    onValueChange = { fontSize = it },
+                    valueRange = 6f..48f,
+                    colors = SliderDefaults.colors(thumbColor = CapCutCyan, activeTrackColor = CapCutCyan),
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(CapCutCardBg)
+                        .clickable { fontSize = (fontSize + 1f).coerceIn(6f, 48f) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Aumentar tamanho",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }

@@ -5,8 +5,11 @@ import androidx.lifecycle.viewModelScope
 import br.com.fpagency.fpedit.data.inbox.Aviso
 import br.com.fpagency.fpedit.data.inbox.InboxRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
@@ -20,6 +23,9 @@ class InboxViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(InboxUiState(isLoading = true))
     val uiState: StateFlow<InboxUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<InboxEvent>(extraBufferCapacity = 1)
+    val events: SharedFlow<InboxEvent> = _events.asSharedFlow()
 
     init {
         observeRepositoryData()
@@ -42,7 +48,12 @@ class InboxViewModel @Inject constructor(
                         avisos = avisos,
                         unreadCount = unreadCount,
                         selectedAviso = updatedSelected,
-                        isLoading = if (currentState.isRefreshing) false else currentState.isLoading && avisos.isEmpty()
+                        errorMessage = if (avisos.isNotEmpty()) null else currentState.errorMessage,
+                        isLoading = if (currentState.isRefreshing || avisos.isNotEmpty()) {
+                            false
+                        } else {
+                            currentState.isLoading
+                        }
                     )
                 }
             }
@@ -51,40 +62,65 @@ class InboxViewModel @Inject constructor(
 
     private fun loadInitialData() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { current ->
+                current.copy(
+                    isLoading = current.avisos.isEmpty(),
+                    errorMessage = null
+                )
+            }
             val result = inboxRepository.refreshAvisos()
             _uiState.update { currentState ->
                 currentState.copy(
                     isLoading = false,
                     errorMessage = if (result.isFailure && currentState.avisos.isEmpty()) {
-                        result.exceptionOrNull()?.message ?: "Erro ao carregar avisos."
-                    } else null
+                        result.exceptionOrNull()?.message ?: "Não foi possível carregar os avisos."
+                    } else {
+                        null
+                    }
                 )
             }
         }
     }
 
     fun refresh() {
+        if (_uiState.value.isRefreshing) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             val result = inboxRepository.refreshAvisos()
+            val hasCachedItems = _uiState.value.avisos.isNotEmpty()
+            val failureMsg = result.exceptionOrNull()?.message ?: "Sem conexão para atualizar os avisos."
+
             _uiState.update { currentState ->
                 currentState.copy(
                     isRefreshing = false,
+                    isLoading = false,
                     errorMessage = if (result.isFailure && currentState.avisos.isEmpty()) {
-                        result.exceptionOrNull()?.message ?: "Erro ao carregar avisos."
-                    } else null
+                        failureMsg
+                    } else {
+                        null
+                    }
                 )
+            }
+
+            if (result.isFailure && hasCachedItems) {
+                _events.tryEmit(InboxEvent.ShowMessage(failureMsg))
             }
         }
     }
 
     fun selectAviso(aviso: Aviso) {
-        viewModelScope.launch {
-            if (!aviso.isRead) {
+        _uiState.update { it.copy(selectedAviso = aviso.copy(isRead = true)) }
+        if (!aviso.isRead) {
+            viewModelScope.launch {
                 inboxRepository.markAsRead(aviso.id)
             }
-            _uiState.update { it.copy(selectedAviso = aviso.copy(isRead = true)) }
+        }
+    }
+
+    fun markAllAsRead() {
+        if (_uiState.value.unreadCount <= 0) return
+        viewModelScope.launch {
+            inboxRepository.markAllAsRead()
         }
     }
 

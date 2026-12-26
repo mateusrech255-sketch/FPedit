@@ -3,6 +3,8 @@ package br.com.fpagency.fpedit.feature.templates
 import android.content.Context
 import android.net.Uri
 import br.com.fpagency.fpedit.core.ads.AdsterraManager
+import br.com.fpagency.fpedit.core.auth.AuthRepository
+import br.com.fpagency.fpedit.core.auth.AuthState
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.media.MediaMetadataResult
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
@@ -45,6 +47,7 @@ class TemplatesViewModelTest {
     private val projectRepository: ProjectRepository = mockk(relaxed = true)
     private val mediaInspector: MediaInspector = mockk(relaxed = true)
     private val userPreferencesRepository: UserPreferencesRepository = mockk(relaxed = true)
+    private val authRepository: AuthRepository = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
     private val activityContext: Context = mockk(relaxed = true)
 
@@ -81,6 +84,7 @@ class TemplatesViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         every { templatesRepository.templatesUpdates } returns emptyFlow()
+        every { authRepository.authState } returns kotlinx.coroutines.flow.MutableStateFlow<AuthState>(AuthState.Unauthenticated)
         coEvery { userPreferencesRepository.getSnapshot() } returns UserPreferences()
         mockkStatic(Uri::class)
         every { Uri.parse(any()) } answers {
@@ -103,6 +107,7 @@ class TemplatesViewModelTest {
         projectRepository = projectRepository,
         mediaInspector = mediaInspector,
         userPreferencesRepository = userPreferencesRepository,
+        authRepository = authRepository,
         context = context
     )
 

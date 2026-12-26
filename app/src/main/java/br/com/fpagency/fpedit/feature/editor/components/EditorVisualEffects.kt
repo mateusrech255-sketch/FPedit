@@ -258,6 +258,16 @@ private const val IMAGE_ADJUSTMENTS_AGSL = """
     }
 """
 
+private val cachedAdjustmentsShader = object : ThreadLocal<RuntimeShader>() {
+    override fun initialValue(): RuntimeShader? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(IMAGE_ADJUSTMENTS_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+}
+
 fun createCombinedVideoRenderEffect(
     filterColorMatrix: ColorMatrix?,
     adjustments: ImageAdjustments,
@@ -274,7 +284,9 @@ fun createCombinedVideoRenderEffect(
 
     val adjustEffect: RenderEffect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         try {
-            val shader = RuntimeShader(IMAGE_ADJUSTMENTS_AGSL).apply {
+            val shader = (cachedAdjustmentsShader.get() ?: RuntimeShader(IMAGE_ADJUSTMENTS_AGSL).also {
+                cachedAdjustmentsShader.set(it)
+            }).apply {
                 setFloatUniform("uResolution", widthPx.coerceAtLeast(1f), heightPx.coerceAtLeast(1f))
                 setFloatUniform("uBrightness", adjustments.brightness / 50f)
                 setFloatUniform("uContrast", adjustments.contrast / 50f)

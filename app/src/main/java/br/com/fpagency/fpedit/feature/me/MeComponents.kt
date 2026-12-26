@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ fun MeTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(Color(0xFF0A0B0E))
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -456,16 +458,22 @@ fun MeNavigationSettingRow(
     title: String,
     valueText: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    statusBadgeText: String? = null,
     showDivider: Boolean = true,
-    iconTint: Color = MeCyan,
-    modifier: Modifier = Modifier
+    iconTint: Color = MeCyan
 ) {
+    val hasSubtitle = !subtitle.isNullOrBlank()
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(
+                    horizontal = 14.dp,
+                    vertical = if (hasSubtitle) 12.dp else 14.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -483,23 +491,68 @@ fun MeNavigationSettingRow(
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f)
-            )
-            if (valueText.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        color = MeMutedText,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (!statusBadgeText.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF22C55E).copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, Color(0xFF22C55E).copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                        )
+                        Text(
+                            text = statusBadgeText,
+                            color = Color(0xFF4ADE80),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+            } else if (valueText.isNotBlank()) {
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = valueText,
                     color = MeMutedText,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontFeatureSettings = "tnum")
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.widthIn(max = 140.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
+            } else {
+                Spacer(modifier = Modifier.width(8.dp))
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -677,7 +730,7 @@ fun DefaultExportQualityDialog(
     var bitrateMbps by remember(initialBitrateMbps) { mutableIntStateOf(initialBitrateMbps) }
 
     val resolutions = listOf("720p", "1080p", "2K", "4K")
-    val frameRates = listOf(24, 30, 60)
+    val frameRates = listOf(24, 30, 60, 90, 120, 144)
     val codecs = listOf("h264" to "H.264", "hevc" to "H.265")
 
     AlertDialog(

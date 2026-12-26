@@ -25,6 +25,8 @@ import br.com.fpagency.fpedit.feature.editor.EditorScreen
 import br.com.fpagency.fpedit.feature.export.ExportScreen
 import br.com.fpagency.fpedit.feature.home.HomeScreen
 import br.com.fpagency.fpedit.feature.home.HomeViewModel
+import br.com.fpagency.fpedit.feature.legal.LegalScreen
+import br.com.fpagency.fpedit.feature.legal.LegalSection
 import br.com.fpagency.fpedit.feature.transcribe.TranscribeScreen
 
 @Composable
@@ -58,7 +60,7 @@ fun FPEditNavigation(
                 }
             }
             is AuthState.Unauthenticated -> {
-                if (backStack.size != 1 || backStack.firstOrNull() != LoginRoute) {
+                if (backStack.firstOrNull() != LoginRoute) {
                     backStack.clear()
                     backStack.add(LoginRoute)
                 }
@@ -83,7 +85,11 @@ fun FPEditNavigation(
         entryProvider = { key ->
             when (key) {
                 is LoginRoute -> NavEntry(key) {
-                    LoginScreen()
+                    LoginScreen(
+                        onOpenLegalSection = { section ->
+                            backStack.add(LegalRoute(section.key))
+                        }
+                    )
                 }
 
                 is HomeRoute -> NavEntry(key) {
@@ -93,11 +99,17 @@ fun FPEditNavigation(
                         onNavigateToEditor = { projectId ->
                             backStack.add(EditorRoute(projectId))
                         },
+                        onNavigateToEditorWithTool = { projectId, initialTool ->
+                            backStack.add(EditorRoute(projectId, initialTool))
+                        },
                         onNavigateToTranscribe = {
                             backStack.add(TranscribeRoute)
                         },
                         onNavigateToAudioConvert = {
                             backStack.add(AudioConvertRoute)
+                        },
+                        onNavigateToLegal = { section ->
+                            backStack.add(LegalRoute(section.key))
                         }
                     )
                 }
@@ -105,6 +117,7 @@ fun FPEditNavigation(
                 is EditorRoute -> NavEntry(key) {
                     EditorScreen(
                         projectId = key.projectId,
+                        initialTool = key.initialTool,
                         onNavigateBack = { backStack.removeLastOrNull() },
                         onNavigateToExport = { projectId ->
                             backStack.add(ExportRoute(projectId))
@@ -115,7 +128,11 @@ fun FPEditNavigation(
                 is ExportRoute -> NavEntry(key) {
                     ExportScreen(
                         projectId = key.projectId,
-                        onNavigateBack = { backStack.removeLastOrNull() }
+                        onNavigateBack = { backStack.removeLastOrNull() },
+                        onNavigateHome = {
+                            backStack.clear()
+                            backStack.add(HomeRoute)
+                        }
                     )
                 }
 
@@ -131,6 +148,17 @@ fun FPEditNavigation(
                 is AudioConvertRoute -> NavEntry(key) {
                     AudioConvertScreen(
                         onNavigateBack = { backStack.removeLastOrNull() }
+                    )
+                }
+
+                is LegalRoute -> NavEntry(key) {
+                    LegalScreen(
+                        initialSection = LegalSection.fromKey(key.sectionKey),
+                        onNavigateBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeLastOrNull()
+                            }
+                        }
                     )
                 }
 

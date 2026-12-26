@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -488,8 +489,10 @@ fun TemplatesStatePlaceholder(
 fun TemplatePreviewDialog(
     template: VideoTemplate,
     isCreatingProject: Boolean,
+    currentUserId: String?,
     onDismiss: () -> Unit,
-    onUseTemplate: () -> Unit
+    onUseTemplate: () -> Unit,
+    onDeleteTemplate: (VideoTemplate) -> Unit
 ) {
     val context = LocalContext.current
     var isMuted by remember(template.id) { mutableStateOf(false) }
@@ -637,6 +640,22 @@ fun TemplatePreviewDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (currentUserId != null && currentUserId == template.authorUid) {
+                        IconButton(
+                            onClick = { onDeleteTemplate(template) },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Excluir modelo",
+                                tint = Color(0xFFFF5252)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()

@@ -76,9 +76,19 @@ class InboxLocalDataSource @Inject constructor(
     }
 
     suspend fun markAsRead(avisoId: String) {
+        if (avisoId.isBlank()) return
         context.inboxDataStore.edit { preferences ->
             val current = preferences[Keys.READ_AVISO_IDS] ?: emptySet()
             preferences[Keys.READ_AVISO_IDS] = current + avisoId
+        }
+    }
+
+    suspend fun markAllAsRead(avisoIds: Collection<String>) {
+        val validIds = avisoIds.filter { it.isNotBlank() }.toSet()
+        if (validIds.isEmpty()) return
+        context.inboxDataStore.edit { preferences ->
+            val current = preferences[Keys.READ_AVISO_IDS] ?: emptySet()
+            preferences[Keys.READ_AVISO_IDS] = current + validIds
         }
     }
 }

@@ -10,3 +10,7 @@ data class InboxUiState(
     val unreadCount: Int = 0,
     val selectedAviso: Aviso? = null
 )
+
+sealed interface InboxEvent {
+    data class ShowMessage(val message: String) : InboxEvent
+}

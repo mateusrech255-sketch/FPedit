@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fpedit-gemini-proxy",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "CREDITS_DB",
+      "database_name": "fpedit-credits-db",
+      "database_id": "0ccb192d-2cc7-4f2b-8b54-19b44a9169df"
+    }
+  ],
+  "vars": {
+    "FIREBASE_PROJECT_ID": "fp-agency---recrutador",
+    "FIREBASE_PROJECT_NUMBER": "92795856829",
+    "FIREBASE_ANDROID_APP_ID": "1:92795856829:android:e09147e89760fc68f694d4",
+    "ENFORCE_APP_CHECK": "false",
+    "FREE_STARTER_CREDITS": "2",
+    "ADMIN_EMAILS": "mateusrech255@gmail.com"
+  }
+}

@@ -74,10 +74,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditShapes
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditSpacing
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditTheme
+import br.com.fpagency.fpedit.feature.legal.LegalSection
 
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
+    onOpenLegalSection: (LegalSection) -> Unit = {},
     viewModel: LoginViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -94,7 +96,8 @@ fun LoginScreen(
         onDismissForgotPassword = viewModel::dismissForgotPasswordDialog,
         onForgotPasswordEmailChange = viewModel::onForgotPasswordEmailChange,
         onSendPasswordReset = viewModel::sendPasswordReset,
-        modifier = modifier
+        modifier = modifier,
+        onOpenLegalSection = onOpenLegalSection
     )
 }
 
@@ -110,7 +113,8 @@ internal fun LoginScreenContent(
     onDismissForgotPassword: () -> Unit,
     onForgotPasswordEmailChange: (String) -> Unit,
     onSendPasswordReset: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLegalSection: (LegalSection) -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -451,7 +455,56 @@ internal fun LoginScreenContent(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { onOpenLegalSection(LegalSection.PRIVACY_POLICY) }
+                    ) {
+                        Text(
+                            text = "Privacidade",
+                            color = colorScheme.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "·",
+                        color = mutedText,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    TextButton(
+                        onClick = { onOpenLegalSection(LegalSection.TERMS_OF_SERVICE) }
+                    ) {
+                        Text(
+                            text = "Termos de Serviço",
+                            color = colorScheme.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "·",
+                        color = mutedText,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    TextButton(
+                        onClick = { onOpenLegalSection(LegalSection.LEGAL_NOTICE) }
+                    ) {
+                        Text(
+                            text = "Aviso Legal",
+                            color = colorScheme.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }

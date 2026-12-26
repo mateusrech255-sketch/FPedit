@@ -2,6 +2,7 @@ package br.com.fpagency.fpedit.data.inbox
 
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
+import java.util.Locale
 
 @JsonClass(generateAdapter = true)
 data class WorkerAvisosRequest(
@@ -36,11 +37,11 @@ enum class AvisoType(val rawValue: String) {
 
     companion object {
         fun fromRaw(type: String?): AvisoType {
-            return when (type?.lowercase()?.trim()) {
-                "info" -> INFO
-                "normal" -> NORMAL
-                "alta" -> ALTA
-                "atenção", "atencao", "warning" -> ATENCAO
+            return when (type?.trim()?.lowercase(Locale.ROOT)) {
+                "info", "informacao", "informação" -> INFO
+                "normal", "baixa", "sucesso" -> NORMAL
+                "alta", "urgente", "critica", "crítica", "danger", "erro" -> ALTA
+                "atenção", "atencao", "warning", "alerta", "media", "média" -> ATENCAO
                 else -> NORMAL
             }
         }
@@ -61,7 +62,7 @@ data class Aviso(
 
         fun isCategoryAllowed(rawCategory: String?): Boolean {
             if (rawCategory.isNullOrBlank()) return false
-            val normalized = rawCategory.trim().lowercase()
+            val normalized = rawCategory.trim().lowercase(Locale.ROOT)
             return ALLOWED_CATEGORIES.contains(normalized)
         }
 
@@ -69,6 +70,34 @@ data class Aviso(
             return dto.categoria?.trim()?.takeIf { it.isNotBlank() }
                 ?: dto.category?.trim()?.takeIf { it.isNotBlank() }
                 ?: dto.destino?.trim()?.takeIf { it.isNotBlank() }
+        }
+
+        fun resolveId(dto: AvisoDto): String {
+            val explicitId = dto.id?.trim()?.takeIf { it.isNotBlank() }
+            if (explicitId != null) return explicitId
+            val rawTitle = dto.title?.trim().orEmpty()
+            val rawDate = dto.date?.trim().orEmpty()
+            val rawBody = dto.body?.trim().orEmpty()
+            return "${rawTitle.hashCode()}_${rawDate.hashCode()}_${rawBody.hashCode()}"
+        }
+
+        fun fromDtoOrNull(dto: AvisoDto, readIds: Set<String> = emptySet()): Aviso? {
+            val rawCategory = extractCategory(dto)
+            if (!isCategoryAllowed(rawCategory)) return null
+            val cleanTitle = dto.title?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val cleanDate = dto.date?.trim().orEmpty()
+            val rawBody = dto.body.orEmpty()
+            val resolvedId = resolveId(dto)
+
+            return Aviso(
+                id = resolvedId,
+                title = cleanTitle,
+                date = cleanDate,
+                body = rawBody,
+                type = AvisoType.fromRaw(dto.type),
+                category = rawCategory!!.trim().lowercase(Locale.ROOT),
+                isRead = readIds.contains(resolvedId)
+            )
         }
     }
 }

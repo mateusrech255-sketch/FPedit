@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import br.com.fpagency.fpedit.core.hardware.HardwareAccelerationManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -169,7 +170,8 @@ interface VideoToAudioConverter {
 
 @Singleton
 class AndroidVideoToAudioConverter @Inject constructor(
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val hardwareAccelerationManager: HardwareAccelerationManager
 ) : VideoToAudioConverter {
 
     override suspend fun convert(
@@ -288,9 +290,11 @@ class AndroidVideoToAudioConverter @Inject constructor(
 
         var totalTargetFrames = 0L
         var hadAudioTrack = false
+        val hintSession = hardwareAccelerationManager.startHintSessionForCurrentThread(targetDurationMs = 16L)
         try {
             for ((index, seg) in segments.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                val segStartNs = System.nanoTime()
                 val segFrames = decodeSegmentAndFeedSink(
                     segment = seg,
                     segmentIndex = index,
@@ -301,6 +305,9 @@ class AndroidVideoToAudioConverter @Inject constructor(
                     sink = sink,
                     onProgress = onProgress
                 )
+                hintSession?.let { s ->
+                    runCatching { s.reportActualWorkDuration((System.nanoTime() - segStartNs).coerceAtLeast(1L)) }
+                }
                 if (segFrames >= 0L) {
                     hadAudioTrack = true
                     totalTargetFrames += segFrames
@@ -315,6 +322,7 @@ class AndroidVideoToAudioConverter @Inject constructor(
             sink.finish()
             return totalTargetFrames
         } finally {
+            runCatching { hintSession?.close() }
             sink.closeQuietly()
         }
     }
@@ -584,6 +592,8 @@ class AndroidVideoToAudioConverter @Inject constructor(
     ) : AudioSink {
         private val stream = BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024)
         private var dataBytes = 0L
+        private var scratchBytes = ByteArray(8192)
+        private var scratchBuf = ByteBuffer.wrap(scratchBytes).order(ByteOrder.LITTLE_ENDIAN)
 
         init {
             // Reserva 44 bytes para cabeçalho RIFF WAVE
@@ -591,13 +601,18 @@ class AndroidVideoToAudioConverter @Inject constructor(
         }
 
         override fun writePcm(samples: ShortArray, ptsUs: Long) {
-            val byteBuf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            for (s in samples) {
-                byteBuf.putShort(s)
+            val neededBytes = samples.size * 2
+            if (scratchBytes.size < neededBytes) {
+                scratchBytes = ByteArray(neededBytes)
+                scratchBuf = ByteBuffer.wrap(scratchBytes).order(ByteOrder.LITTLE_ENDIAN)
+            } else {
+                scratchBuf.clear()
             }
-            val arr = byteBuf.array()
-            stream.write(arr)
-            dataBytes += arr.size.toLong()
+            for (s in samples) {
+                scratchBuf.putShort(s)
+            }
+            stream.write(scratchBytes, 0, neededBytes)
+            dataBytes += neededBytes.toLong()
         }
 
         override fun finish() {
@@ -660,18 +675,27 @@ class AndroidVideoToAudioConverter @Inject constructor(
             encoder.start()
         }
 
+        private var scratchBytes = ByteArray(8192)
+        private var scratchBuf = ByteBuffer.wrap(scratchBytes).order(ByteOrder.LITTLE_ENDIAN)
+
         override fun writePcm(samples: ShortArray, ptsUs: Long) {
-            val bytes = ByteArray(samples.size * 2)
-            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+            val neededBytes = samples.size * 2
+            if (scratchBytes.size < neededBytes) {
+                scratchBytes = ByteArray(neededBytes)
+                scratchBuf = ByteBuffer.wrap(scratchBytes).order(ByteOrder.LITTLE_ENDIAN)
+            } else {
+                scratchBuf.clear()
+            }
+            scratchBuf.asShortBuffer().put(samples)
             var offset = 0
-            while (offset < bytes.size) {
+            while (offset < neededBytes) {
                 val inIdx = encoder.dequeueInputBuffer(10_000L)
                 if (inIdx >= 0) {
                     val inBuf = encoder.getInputBuffer(inIdx)
                     if (inBuf != null) {
                         inBuf.clear()
-                        val chunk = (bytes.size - offset).coerceAtMost(inBuf.remaining())
-                        inBuf.put(bytes, offset, chunk)
+                        val chunk = (neededBytes - offset).coerceAtMost(inBuf.remaining())
+                        inBuf.put(scratchBytes, offset, chunk)
                         val chunkFrames = chunk / (2 * channelCount)
                         val chunkPtsUs = (encodedFramesTotal * 1_000_000L) / sampleRate
                         encoder.queueInputBuffer(inIdx, 0, chunk, chunkPtsUs, 0)

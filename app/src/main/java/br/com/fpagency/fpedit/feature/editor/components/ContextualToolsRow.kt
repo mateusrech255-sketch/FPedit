@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,18 +22,40 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Adjust
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NoiseAware
+import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -54,6 +77,9 @@ import br.com.fpagency.fpedit.domain.model.OverlayClip
 import br.com.fpagency.fpedit.domain.model.SubtitleClip
 import br.com.fpagency.fpedit.domain.model.TextOverlay
 import br.com.fpagency.fpedit.domain.model.VideoClip
+import br.com.fpagency.fpedit.domain.model.VoiceIsolationMode
+import br.com.fpagency.fpedit.domain.model.clipKeyframes
+import br.com.fpagency.fpedit.domain.model.supportsKeyframes
 
 /**
  * Barra de ferramentas contextual (Nível 2 estilo CapCut).
@@ -72,13 +98,36 @@ fun ContextualToolsRow(
     onVolumeClick: () -> Unit,
     onMuteClick: () -> Unit,
     onDuplicateClick: () -> Unit = {},
+    onCropClick: () -> Unit = {},
     onFiltersClick: () -> Unit = {},
     onAdjustClick: () -> Unit = {},
     onTransitionClick: () -> Unit = {},
+    onKeyframeClick: () -> Unit = {},
     onEditOverlayOrTextClick: () -> Unit = {},
+    onTogglePersistentTextClick: () -> Unit = {},
     onSubtitleStyleClick: () -> Unit = {},
+    onSubtitleSizeClick: () -> Unit = {},
     onBatchEditSubtitlesClick: () -> Unit = {},
     onRemoveFillerWordsClick: () -> Unit = {},
+    onFreezeClick: () -> Unit = {},
+    onReverseClick: () -> Unit = {},
+    onMaskClick: () -> Unit = {},
+    onLinkClick: () -> Unit = {},
+    onNoiseReductionClick: () -> Unit = {},
+    onVoiceIsolationClick: () -> Unit = {},
+    onCameraTrackingClick: () -> Unit = {},
+    onStabilizationClick: () -> Unit = {},
+    onAutoReframeClick: () -> Unit = {},
+    onOpacityClick: () -> Unit = {},
+    onBackgroundRemovalClick: () -> Unit = {},
+    onBeatsClick: () -> Unit = {},
+    onAnimationClick: () -> Unit = {},
+    onExtractAudioClick: () -> Unit = {},
+    onVideoFxClick: () -> Unit = {},
+    onAudioFadeClick: () -> Unit = {},
+    onReplaceClick: () -> Unit = {},
+    onRotate90Click: () -> Unit = {},
+    onMirrorClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasClip = selectedClip != null
@@ -88,8 +137,10 @@ fun ContextualToolsRow(
     val isText = selectedClip is TextOverlay
     val isSubtitle = selectedClip is SubtitleClip
 
-    val supportsSpeed = isVideo || isAudio || isOverlay || selectedClip == null
+    val supportsSpeed = isVideo || isAudio || (isOverlay && !selectedClip.isImage) || selectedClip == null
     val supportsAudio = isVideo || isAudio || (isOverlay && !selectedClip.isImage) || selectedClip == null
+    val supportsOpacity = isVideo || isOverlay || isText
+    val supportsMaskAndCutout = isVideo || isOverlay
 
     CapCutLevel2Dock(
         onBackClick = onBackClick,
@@ -110,6 +161,13 @@ fun ContextualToolsRow(
                 onClick = onSubtitleStyleClick
             )
             ContextualToolItem(
+                icon = Icons.Rounded.FormatSize,
+                label = "Tamanho",
+                enabled = true,
+                isActive = activeControl == "subtitle_size",
+                onClick = onSubtitleSizeClick
+            )
+            ContextualToolItem(
                 icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
                 label = "Editar legendas",
                 enabled = true,
@@ -122,6 +180,13 @@ fun ContextualToolsRow(
                 enabled = true,
                 isActive = activeControl == "subtitle_edit",
                 onClick = onEditOverlayOrTextClick
+            )
+            ContextualToolItem(
+                icon = Icons.Rounded.Link,
+                label = "Vincular",
+                enabled = true,
+                isActive = activeControl == "link" || selectedClip.linkGroupId != null,
+                onClick = onLinkClick
             )
             ContextualToolItem(
                 icon = Icons.Rounded.ContentCopy,
@@ -148,6 +213,13 @@ fun ContextualToolsRow(
                     label = "Editar",
                     enabled = true,
                     onClick = onEditOverlayOrTextClick
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.AllInclusive,
+                    label = "Todo o vídeo",
+                    enabled = true,
+                    isActive = selectedClip.isPersistent,
+                    onClick = onTogglePersistentTextClick
                 )
             }
 
@@ -186,6 +258,222 @@ fun ContextualToolsRow(
                 )
             }
 
+            if (isAudio) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.Gradient,
+                    label = "Fade",
+                    enabled = true,
+                    isActive = activeControl == "audio_fade" || selectedClip.fadeInUs > 0L || selectedClip.fadeOutUs > 0L,
+                    onClick = onAudioFadeClick
+                )
+            }
+
+            if (isVideo && !selectedClip.isImage) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.AudioFile,
+                    label = "Extrair áudio",
+                    enabled = true,
+                    onClick = onExtractAudioClick
+                )
+            }
+
+            if (isVideo || isOverlay) {
+                val animActive = (selectedClip as? VideoClip)?.animation?.isActive() == true ||
+                    (selectedClip as? OverlayClip)?.animation?.isActive() == true
+                ContextualToolItem(
+                    icon = Icons.Rounded.AutoAwesomeMotion,
+                    label = "Animação",
+                    enabled = true,
+                    isActive = activeControl == "animation" || animActive,
+                    onClick = onAnimationClick
+                )
+            }
+
+            if (isVideo) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "Efeitos FX",
+                    enabled = true,
+                    isActive = activeControl == "video_fx" || selectedClip.effects.any { it != "none" },
+                    onClick = onVideoFxClick
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.SwapHoriz,
+                    label = "Substituir",
+                    enabled = true,
+                    onClick = onReplaceClick
+                )
+            }
+
+            if (isVideo || isOverlay) {
+                val mirrored = (selectedClip as? VideoClip)?.isMirrored == true ||
+                    (selectedClip as? OverlayClip)?.isMirrored == true
+                ContextualToolItem(
+                    icon = Icons.AutoMirrored.Rounded.RotateRight,
+                    label = "Girar 90°",
+                    enabled = true,
+                    onClick = onRotate90Click
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.Flip,
+                    label = "Espelhar",
+                    enabled = true,
+                    isActive = mirrored,
+                    onClick = onMirrorClick
+                )
+            }
+
+            if (selectedClip?.supportsKeyframes == true) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.Diamond,
+                    label = "Quadro-chave",
+                    enabled = true,
+                    isActive = activeControl == "keyframe" || selectedClip.clipKeyframes.isNotEmpty(),
+                    onClick = onKeyframeClick
+                )
+            }
+
+            if (supportsOpacity) {
+                val hasOpacity = when (selectedClip) {
+                    is VideoClip -> selectedClip.opacity < 0.995f
+                    is OverlayClip -> selectedClip.opacity < 0.995f
+                    is TextOverlay -> selectedClip.opacity < 0.995f
+                    else -> false
+                }
+                ContextualToolItem(
+                    icon = Icons.Rounded.Opacity,
+                    label = "Opacidade",
+                    enabled = true,
+                    isActive = activeControl == "opacity" || hasOpacity,
+                    onClick = onOpacityClick
+                )
+            }
+
+            if (isVideo) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.Crop,
+                    label = "Recortar",
+                    enabled = true,
+                    isActive = activeControl == "crop" || !selectedClip.crop.isDefault(),
+                    onClick = onCropClick
+                )
+            }
+
+            if (supportsMaskAndCutout) {
+                val maskActive = (selectedClip as? VideoClip)?.mask?.isActive() == true ||
+                    (selectedClip as? OverlayClip)?.mask?.isActive() == true
+                val bgRemovalActive = (selectedClip as? VideoClip)?.backgroundRemoval?.isActive() == true ||
+                    (selectedClip as? OverlayClip)?.backgroundRemoval?.isActive() == true
+
+                ContextualToolItem(
+                    icon = Icons.Rounded.Adjust,
+                    label = "Mascarar",
+                    enabled = true,
+                    isActive = activeControl == "mask" || maskActive,
+                    onClick = onMaskClick
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.PersonRemove,
+                    label = "Remover fundo",
+                    enabled = true,
+                    isActive = activeControl == "bg_removal" || bgRemovalActive,
+                    onClick = onBackgroundRemovalClick
+                )
+            }
+
+            if (isVideo) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.Videocam,
+                    label = "Estabilização",
+                    enabled = !selectedClip.isImage,
+                    isActive = activeControl == "stabilization" || selectedClip.stabilization.isActive(),
+                    onClick = onStabilizationClick
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.CenterFocusStrong,
+                    label = "Rastreio câmera",
+                    enabled = true,
+                    isActive = activeControl == "camera_tracking" || selectedClip.cameraTracking.enabled,
+                    onClick = onCameraTrackingClick
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.AspectRatio,
+                    label = "Reequadrar auto",
+                    enabled = true,
+                    isActive = activeControl == "auto_reframe",
+                    onClick = onAutoReframeClick
+                )
+            }
+
+            if (isVideo || isAudio || (isOverlay && !selectedClip.isImage)) {
+                val enh = when (selectedClip) {
+                    is VideoClip -> selectedClip.audioEnhancement
+                    is AudioClip -> selectedClip.audioEnhancement
+                    is OverlayClip -> selectedClip.audioEnhancement
+                    else -> null
+                }
+                ContextualToolItem(
+                    icon = Icons.Rounded.NoiseAware,
+                    label = "Redução ruído",
+                    enabled = true,
+                    isActive = activeControl == "noise_reduction" || enh?.noiseReductionEnabled == true,
+                    onClick = onNoiseReductionClick
+                )
+                ContextualToolItem(
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    label = "Isolar voz",
+                    enabled = true,
+                    isActive = activeControl == "voice_isolation" ||
+                        (enh != null && enh.voiceIsolationMode != VoiceIsolationMode.NONE),
+                    onClick = onVoiceIsolationClick
+                )
+            }
+
+            if (isVideo || isAudio) {
+                val hasBeats = (selectedClip as? VideoClip)?.beatMarkers?.isNotEmpty() == true ||
+                    (selectedClip as? AudioClip)?.beatMarkers?.isNotEmpty() == true
+                ContextualToolItem(
+                    icon = Icons.Rounded.GraphicEq,
+                    label = "Ritmos",
+                    enabled = !(selectedClip is VideoClip && selectedClip.isImage),
+                    isActive = activeControl == "beats" || hasBeats,
+                    onClick = onBeatsClick
+                )
+            }
+
+            if (isVideo || isOverlay) {
+                val isReversed = (selectedClip as? VideoClip)?.isReversed == true ||
+                    (selectedClip as? OverlayClip)?.isReversed == true
+                val isImg = (selectedClip as? VideoClip)?.isImage == true ||
+                    (selectedClip as? OverlayClip)?.isImage == true
+
+                ContextualToolItem(
+                    icon = Icons.Rounded.AcUnit,
+                    label = "Congelar",
+                    enabled = true,
+                    onClick = onFreezeClick
+                )
+                if (!isImg) {
+                    ContextualToolItem(
+                        icon = Icons.Rounded.Replay,
+                        label = "Reverso",
+                        enabled = true,
+                        isActive = isReversed,
+                        onClick = onReverseClick
+                    )
+                }
+            }
+
+            if (hasClip) {
+                ContextualToolItem(
+                    icon = Icons.Rounded.Link,
+                    label = "Vincular",
+                    enabled = true,
+                    isActive = activeControl == "link" || selectedClip.linkGroupId != null,
+                    onClick = onLinkClick
+                )
+            }
+
             if (isOverlay) {
                 ContextualToolItem(
                     icon = Icons.Rounded.Layers,
@@ -195,13 +483,6 @@ fun ContextualToolsRow(
                     onClick = onEditOverlayOrTextClick
                 )
             }
-
-            ContextualToolItem(
-                icon = Icons.Rounded.DeleteOutline,
-                label = "Excluir",
-                enabled = hasClip,
-                onClick = onDeleteClick
-            )
 
             if (isVideo) {
                 ContextualToolItem(
@@ -233,6 +514,13 @@ fun ContextualToolsRow(
                 enabled = hasClip,
                 onClick = onDuplicateClick
             )
+
+            ContextualToolItem(
+                icon = Icons.Rounded.DeleteOutline,
+                label = "Excluir",
+                enabled = hasClip,
+                onClick = onDeleteClick
+            )
         }
     }
 }
@@ -258,8 +546,8 @@ fun CapCutLevel2Dock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(60.dp)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .heightIn(min = 66.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Botão "<" fixo na extrema esquerda (Voltar ao Nível 1)
@@ -317,7 +605,7 @@ fun ContextualToolItem(
             .clip(RoundedCornerShape(10.dp))
             .background(if (isActive && enabled) Color(0xFF1B1D24) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -327,12 +615,13 @@ fun ContextualToolItem(
             tint = contentColor,
             modifier = Modifier.size(21.dp)
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
             color = contentColor,
             fontSize = 11.sp,
-            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }

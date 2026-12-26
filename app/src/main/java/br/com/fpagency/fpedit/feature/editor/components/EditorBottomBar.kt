@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
@@ -51,6 +53,7 @@ enum class EditorBottomTab(val label: String, val icon: ImageVector) {
     EDIT("Editar", Icons.Rounded.ContentCut),
     AUDIO("Áudio", Icons.Rounded.Audiotrack),
     TEXT("Texto", Icons.Rounded.TextFields),
+    STICKERS("Stickers", Icons.Rounded.EmojiEmotions),
     EFFECTS("Efeitos", Icons.Rounded.AutoAwesome),
     ADJUST("Ajustar", Icons.Rounded.Tune),
     LAYER("Camada", Icons.Rounded.Layers),
@@ -80,9 +83,9 @@ fun EditorBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(60.dp)
+                    .heightIn(min = 66.dp)
                     .horizontalScroll(scrollState)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -106,12 +109,13 @@ fun EditorBottomBar(
                             tint = tint,
                             modifier = Modifier.size(22.dp)
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = tab.label,
                             color = textColor,
                             fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
                         )
                     }
                 }

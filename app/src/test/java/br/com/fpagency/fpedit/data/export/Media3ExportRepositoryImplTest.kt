@@ -2,6 +2,7 @@ package br.com.fpagency.fpedit.data.export
 
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
+import br.com.fpagency.fpedit.core.hardware.HardwareAccelerationManager
 import br.com.fpagency.fpedit.domain.export.ExportState
 import br.com.fpagency.fpedit.domain.model.ExportSettings
 import br.com.fpagency.fpedit.domain.model.Project
@@ -17,12 +18,14 @@ import org.junit.Test
 class Media3ExportRepositoryImplTest {
 
     private lateinit var context: Context
+    private lateinit var hardwareAccelerationManager: HardwareAccelerationManager
     private lateinit var repository: Media3ExportRepositoryImpl
 
     @Before
     fun setUp() {
         context = mockk(relaxed = true)
-        repository = Media3ExportRepositoryImpl(context)
+        hardwareAccelerationManager = mockk(relaxed = true)
+        repository = Media3ExportRepositoryImpl(context, hardwareAccelerationManager)
     }
 
     @Test

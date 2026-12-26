@@ -14,3 +14,5 @@
 .cxx
 local.properties
 .kotlin/
+/app/libs/*.aar
+/app/libs/*.tmp

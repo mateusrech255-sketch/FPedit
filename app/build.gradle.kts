@@ -1,3 +1,8 @@
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,6 +10,35 @@ plugins {
     alias(libs.plugins.jetbrains.kotlin.plugin.serialization)
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.google.services)
+}
+
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localProperties.load(localPropertiesFile.inputStream())
+}
+val geminiProxyBaseUrl = localProperties.getProperty("GEMINI_PROXY_BASE_URL")
+    ?: "https://fpedit-api.fpagency.com.br/"
+
+val sherpaAarFile = file("libs/sherpa-onnx-2.0.4.aar")
+val sherpaAarExpectedBytes = 58_117_176L
+val sherpaAarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar"
+if (!sherpaAarFile.exists() || sherpaAarFile.length() != sherpaAarExpectedBytes) {
+    sherpaAarFile.parentFile.mkdirs()
+    val tmpFile = file("libs/sherpa-onnx-2.0.4.aar.tmp")
+    logger.lifecycle("Downloading sherpa-onnx-2.0.4.aar...")
+    URI(sherpaAarUrl).toURL().openStream().use { input ->
+        Files.copy(input, tmpFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+    check(tmpFile.length() == sherpaAarExpectedBytes) {
+        "Downloaded sherpa-onnx-2.0.4.aar size mismatch: expected $sherpaAarExpectedBytes, got ${tmpFile.length()}"
+    }
+    Files.move(
+        tmpFile.toPath(),
+        sherpaAarFile.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+        StandardCopyOption.ATOMIC_MOVE
+    )
 }
 
 android {
@@ -21,6 +55,7 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "GEMINI_PROXY_BASE_URL", "\"$geminiProxyBaseUrl\"")
     }
 
     buildTypes {
@@ -37,6 +72,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -86,18 +122,20 @@ dependencies {
     implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.work.runtime.ktx)
-    implementation(variantOf(libs.jna) { artifactType("aar") })
-    implementation(libs.vosk.android) {
-        exclude(group = "net.java.dev.jna", module = "jna")
-    }
+    implementation(files(sherpaAarFile))
+    implementation(libs.commons.compress)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.storage)
+    implementation(libs.firebase.appcheck.playintegrity)
+    debugImplementation(libs.firebase.appcheck.debug)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
     implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.play.services.mlkit.face.detection)
+    implementation(libs.mlkit.segmentation.selfie)
     testImplementation(libs.androidx.core)
     testImplementation(libs.androidx.junit)
     testImplementation(libs.junit)
@@ -113,4 +151,7 @@ dependencies {
     "ksp"(libs.androidx.room.compiler)
     "ksp"(libs.moshi.kotlin.codegen)
     "ksp"(libs.hilt.compiler)
+
+    // Google Gemini AI
+    implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
 }

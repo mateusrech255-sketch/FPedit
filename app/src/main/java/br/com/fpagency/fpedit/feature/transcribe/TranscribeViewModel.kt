@@ -254,6 +254,7 @@ class TranscribeViewModel @Inject constructor(
             var lastError: String? = null
             var detectedLang: String? = null
             val languageTag = _uiState.value.language.bcp47Tag
+            var effectiveLanguageTag: String? = languageTag
 
             for ((clipIndex, clip) in videoClips.withIndex()) {
                 val clipLabel = if (videoClips.size > 1) {
@@ -264,7 +265,7 @@ class TranscribeViewModel @Inject constructor(
                     uriString = clip.sourceUri,
                     sourceStartUs = clip.sourceStartUs,
                     sourceEndUs = clip.sourceEndUs,
-                    languageTag = languageTag,
+                    languageTag = effectiveLanguageTag,
                     onProgress = { msg ->
                         _uiState.update { it.copy(progressMessage = "$clipLabel$msg") }
                     }
@@ -272,6 +273,9 @@ class TranscribeViewModel @Inject constructor(
 
                 if (output.status == TranscriptionStatus.SUCCESS && output.segments.isNotEmpty()) {
                     if (detectedLang == null) detectedLang = output.detectedLanguage
+                    if (effectiveLanguageTag == null && !output.detectedLanguage.isNullOrBlank()) {
+                        effectiveLanguageTag = output.detectedLanguage
+                    }
                     val timelineOffsetMs = clip.startPositionUs / 1000L
                     val speed = clip.playbackSpeed.coerceAtLeast(0.1f)
                     output.segments.forEachIndexed { segIdx, seg ->

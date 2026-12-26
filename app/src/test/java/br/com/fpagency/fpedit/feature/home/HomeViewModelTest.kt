@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import br.com.fpagency.fpedit.core.auth.AuthRepository
 import br.com.fpagency.fpedit.core.auth.AuthState
+import br.com.fpagency.fpedit.core.auth.UserProfile
+import br.com.fpagency.fpedit.data.inbox.InboxRepository
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.media.MediaMetadataResult
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
@@ -31,6 +33,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -43,11 +47,16 @@ class HomeViewModelTest {
     private val context: Context = mockk(relaxed = true)
     private val userPreferencesRepository: UserPreferencesRepository = mockk(relaxed = true)
     private val authRepository: AuthRepository = mockk(relaxed = true)
+    private val inboxRepository: InboxRepository = mockk(relaxed = true)
+    private val authStateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
+    private val unreadCountFlow = MutableStateFlow(0)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        every { authRepository.authState } returns MutableStateFlow(AuthState.Unauthenticated)
+        every { authRepository.authState } returns authStateFlow
+        every { inboxRepository.observeUnreadCount() } returns unreadCountFlow
+        coEvery { inboxRepository.refreshAvisos() } returns Result.success(Unit)
         every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
         coEvery { userPreferencesRepository.getSnapshot() } returns UserPreferences()
         mockkStatic(Uri::class)
@@ -65,9 +74,17 @@ class HomeViewModelTest {
         unmockkStatic(Uri::class)
     }
 
+    private fun createViewModel(): HomeViewModel = HomeViewModel(
+        projectRepository = projectRepository,
+        mediaInspector = mediaInspector,
+        context = context,
+        userPreferencesRepository = userPreferencesRepository,
+        authRepository = authRepository,
+        inboxRepository = inboxRepository
+    )
+
     @Test
     fun `projects stateFlow emits list of projects from repository`() = runTest {
-        // Given
         val sampleProject = Project(
             id = "1",
             name = "Test Project",
@@ -94,23 +111,44 @@ class HomeViewModelTest {
         val expectedProjects = listOf(sampleProject)
         every { projectRepository.getAllProjects() } returns flowOf(expectedProjects)
 
-        // When
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
+        val viewModel = createViewModel()
 
         val collectedProjects = mutableListOf<List<Project>>()
         val job = backgroundScope.launch(testDispatcher) {
             viewModel.projects.collect { collectedProjects.add(it) }
         }
 
-        // Then
         assertEquals(expectedProjects, viewModel.projects.value)
         assertEquals(expectedProjects, collectedProjects.last())
         job.cancel()
     }
 
     @Test
+    fun `hasUnreadInbox reflects unread count and refreshes avisos on authentication`() = runTest {
+        every { projectRepository.getAllProjects() } returns flowOf(emptyList())
+        val viewModel = createViewModel()
+
+        val job = backgroundScope.launch(testDispatcher) {
+            viewModel.hasUnreadInbox.collect {}
+        }
+
+        assertFalse(viewModel.hasUnreadInbox.value)
+
+        unreadCountFlow.value = 3
+        assertTrue(viewModel.hasUnreadInbox.value)
+
+        authStateFlow.value = AuthState.Authenticated(
+            UserProfile(uid = "uid-1", displayName = "Recrutador")
+        )
+        coVerify(exactly = 1) { inboxRepository.refreshAvisos() }
+
+        unreadCountFlow.value = 0
+        assertFalse(viewModel.hasUnreadInbox.value)
+        job.cancel()
+    }
+
+    @Test
     fun `createNewProject calls projectRepository createProject and inspects media`() = runTest {
-        // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.createProject(any()) } returns Unit
         coEvery { userPreferencesRepository.getSnapshot() } returns UserPreferences(
@@ -127,12 +165,10 @@ class HomeViewModelTest {
             frameRate = 30,
             rotation = 0
         )
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
+        val viewModel = createViewModel()
 
-        // When
         viewModel.createNewProject(listOf("content://path/to/media.mp4"))
 
-        // Then
         val slot = slot<Project>()
         coVerify(exactly = 1) { projectRepository.createProject(capture(slot)) }
         val created = slot.captured
@@ -154,44 +190,34 @@ class HomeViewModelTest {
 
     @Test
     fun `duplicateProject calls projectRepository duplicateProject`() = runTest {
-        // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.duplicateProject(any()) } returns Unit
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
+        val viewModel = createViewModel()
 
-        // When
         viewModel.duplicateProject("proj-123")
 
-        // Then
         coVerify(exactly = 1) { projectRepository.duplicateProject("proj-123") }
     }
 
     @Test
     fun `renameProject calls projectRepository renameProject`() = runTest {
-        // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.renameProject(any(), any()) } returns Unit
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
+        val viewModel = createViewModel()
 
-        // When
         viewModel.renameProject("proj-123", "Novo Nome")
 
-        // Then
         coVerify(exactly = 1) { projectRepository.renameProject("proj-123", "Novo Nome") }
     }
 
     @Test
     fun `deleteProject calls projectRepository deleteProject`() = runTest {
-        // Given
         every { projectRepository.getAllProjects() } returns flowOf(emptyList())
         coEvery { projectRepository.deleteProject(any()) } returns Unit
-        val viewModel = HomeViewModel(projectRepository, mediaInspector, context, userPreferencesRepository, authRepository)
+        val viewModel = createViewModel()
 
-        // When
         viewModel.deleteProject("proj-123")
 
-        // Then
         coVerify(exactly = 1) { projectRepository.deleteProject("proj-123") }
     }
 }
-

@@ -5,6 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Inbox
@@ -49,15 +54,19 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +99,47 @@ import coil.request.ImageRequest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+
+@Composable
+private fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.95f else 1.0f,
+        label = "bounceClickScale"
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = androidx.compose.foundation.LocalIndication.current,
+            onClick = onClick
+        )
+}
+
+private fun resolveAspectBadge(aspectRatio: Float): String = when {
+    abs(aspectRatio - (9f / 16f)) < 0.08f -> "9:16"
+    abs(aspectRatio - (3f / 4f)) < 0.08f -> "3:4"
+    abs(aspectRatio - 1f) < 0.08f -> "1:1"
+    abs(aspectRatio - (4f / 3f)) < 0.08f -> "4:3"
+    else -> "16:9"
+}
+
+private fun formatRelativeTimestamp(updatedAtMs: Long): String {
+    val diffMs = (System.currentTimeMillis() - updatedAtMs).coerceAtLeast(0L)
+    val min = diffMs / 60_000L
+    val hours = min / 60L
+    return when {
+        min < 1L -> "Agora"
+        min < 60L -> "Há $min min"
+        hours < 24L -> "Há $hours h"
+        else -> SimpleDateFormat("dd/MM/yy", Locale.ROOT).format(Date(updatedAtMs))
+    }
+}
 
 @Composable
 fun HomeHeader(
@@ -101,6 +152,7 @@ fun HomeHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(Color(0xFF0A0B0E))
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -206,7 +258,7 @@ fun PrimaryActionsRow(
                         listOf(Color(0xFF00E0FA), Color(0xFF00A3FF))
                     )
                 )
-                .clickable(onClick = onNewVideoClick),
+                .bounceClick(onClick = onNewVideoClick),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -237,7 +289,7 @@ fun PrimaryActionsRow(
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF151720))
                 .border(1.dp, Color(0xFF252836), RoundedCornerShape(18.dp))
-                .clickable(onClick = onEditPhotoClick),
+                .bounceClick(onClick = onEditPhotoClick),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -444,12 +496,12 @@ fun QuickToolsGrid(
 ) {
     val tools = listOf(
         QuickTool("AutoCut", Icons.Rounded.ContentCut, Color(0xFF00D8F5)),
-        QuickTool("Ajustar", Icons.Rounded.Tune, Color(0xFF64B5F6)),
         QuickTool("Legendas", Icons.Rounded.ClosedCaption, Color(0xFFFFD54F)),
+        QuickTool("Teleprompter", Icons.Rounded.Subtitles, Color(0xFF34D399)),
         QuickTool("Efeitos", Icons.Rounded.AutoFixHigh, Color(0xFFCE93D8)),
+        QuickTool("Stickers", Icons.Rounded.EmojiEmotions, Color(0xFFFFAB91)),
+        QuickTool("Ajustar", Icons.Rounded.Tune, Color(0xFF64B5F6)),
         QuickTool("Filtros", Icons.Rounded.FilterBAndW, Color(0xFF80CBC4)),
-        QuickTool("Áudio", Icons.Rounded.Audiotrack, Color(0xFF4DD0E1)),
-        QuickTool("Texto", Icons.Rounded.TextFields, Color(0xFFFFAB91)),
         QuickTool("Proporção", Icons.Rounded.AspectRatio, Color(0xFFA5D6A7))
     )
 
@@ -469,7 +521,7 @@ fun QuickToolsGrid(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { onToolClick(tool.name) }
+                    .bounceClick { onToolClick(tool.name) }
                     .padding(vertical = 4.dp)
             ) {
                 Box(
@@ -491,7 +543,7 @@ fun QuickToolsGrid(
                 Text(
                     text = tool.name,
                     color = Color(0xFFD5D8E2),
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -513,6 +565,19 @@ fun RecentProjectsList(
     onDeleteProject: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    var aspectFilter by remember { mutableStateOf("all") } // all | 9:16 | 16:9 | 1:1
+
+    val filteredProjects = remember(projects, searchQuery, aspectFilter) {
+        projects.filter { proj ->
+            val matchesQuery = searchQuery.isBlank() ||
+                proj.name.contains(searchQuery.trim(), ignoreCase = true)
+            val badge = resolveAspectBadge(proj.aspectRatio)
+            val matchesRatio = aspectFilter == "all" || badge == aspectFilter
+            matchesQuery && matchesRatio
+        }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -533,7 +598,7 @@ fun RecentProjectsList(
                     color = Color(0xFF191B24)
                 ) {
                     Text(
-                        text = "${projects.size}",
+                        text = "${filteredProjects.size}/${projects.size}",
                         color = Color(0xFF9EA3B4),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -543,14 +608,103 @@ fun RecentProjectsList(
             }
         }
 
+        if (projects.isNotEmpty()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Buscar projeto...", fontSize = 12.5.sp, color = Color(0xFF7D8294)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = Color(0xFF7D8294),
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotBlank()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Limpar busca",
+                                tint = Color(0xFF9EA3B4),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(0xFF00D8F5),
+                    unfocusedBorderColor = Color(0xFF232634),
+                    focusedContainerColor = Color(0xFF12141C),
+                    unfocusedContainerColor = Color(0xFF12141C)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            )
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val filterChips = listOf(
+                    "all" to "Todos",
+                    "9:16" to "9:16 Reels/TikTok",
+                    "16:9" to "16:9 YouTube",
+                    "1:1" to "1:1 Feed"
+                )
+                items(filterChips) { (key, label) ->
+                    val selected = aspectFilter == key
+                    FilterChip(
+                        selected = selected,
+                        onClick = { aspectFilter = key },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF00D8F5),
+                            selectedLabelColor = Color(0xFF061318),
+                            containerColor = Color(0xFF151720),
+                            labelColor = Color(0xFFC5C9D8)
+                        ),
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
         if (projects.isEmpty()) {
             EmptyProjectsState()
+        } else if (filteredProjects.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF13151D))
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Nenhum projeto corresponde ao filtro.",
+                    color = Color(0xFF8C90A0),
+                    fontSize = 12.5.sp
+                )
+            }
         } else {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(projects) { project ->
+                items(filteredProjects, key = { it.id }) { project ->
                     RecentProjectItem(
                         project = project,
                         isSelected = selectedProjectIds.contains(project.id),
@@ -657,6 +811,23 @@ fun RecentProjectItem(
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             )
 
+            val ratioBadge = remember(project.aspectRatio) { resolveAspectBadge(project.aspectRatio) }
+            Surface(
+                shape = RoundedCornerShape(5.dp),
+                color = Color(0xFF00D8F5).copy(alpha = 0.88f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+            ) {
+                Text(
+                    text = ratioBadge,
+                    color = Color(0xFF061318),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                )
+            }
+
             if (isSelected) {
                 Box(
                     modifier = Modifier
@@ -761,7 +932,7 @@ fun RecentProjectItem(
             overflow = TextOverflow.Ellipsis
         )
         val date = remember(project.updatedAt) {
-            SimpleDateFormat("dd/MM/yy", Locale.ROOT).format(Date(project.updatedAt))
+            formatRelativeTimestamp(project.updatedAt)
         }
         Text(
             text = date,
@@ -826,8 +997,8 @@ fun FPEditBottomNavigation(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(60.dp)
-                    .padding(horizontal = 8.dp),
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -865,7 +1036,8 @@ fun FPEditBottomNavigation(
                             text = label,
                             color = tint,
                             fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
                         )
                     }
                 }
@@ -935,8 +1107,8 @@ fun SelectionBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(60.dp)
-                    .padding(horizontal = 16.dp),
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {

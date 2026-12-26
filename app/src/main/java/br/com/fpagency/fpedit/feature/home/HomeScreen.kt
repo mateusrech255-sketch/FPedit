@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -30,10 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import br.com.fpagency.fpedit.domain.model.Project
+import br.com.fpagency.fpedit.feature.ai.AiLabScreen
+import br.com.fpagency.fpedit.feature.ai.AiToolId
+import br.com.fpagency.fpedit.feature.ai.TeleprompterStudioDialog
 import br.com.fpagency.fpedit.feature.inbox.InboxScreen
-import br.com.fpagency.fpedit.feature.inbox.InboxViewModel
+import br.com.fpagency.fpedit.feature.legal.LegalSection
 import br.com.fpagency.fpedit.feature.me.MeScreen
 import br.com.fpagency.fpedit.feature.templates.TemplatesScreen
 import kotlinx.coroutines.launch
@@ -43,16 +47,20 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToEditor: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateToEditorWithTool: (projectId: String, initialTool: String?) -> Unit = { id, _ -> onNavigateToEditor(id) },
     onNavigateToTranscribe: () -> Unit = {},
     onNavigateToAudioConvert: () -> Unit = {},
-    inboxViewModel: InboxViewModel = hiltViewModel()
+    onNavigateToLegal: (LegalSection) -> Unit = {},
 ) {
     val projects by viewModel.projects.collectAsState()
     val authProfile by viewModel.authProfile.collectAsState()
     val effectiveAvatarUri by viewModel.effectiveAvatarUri.collectAsState()
-    val inboxUiState by inboxViewModel.uiState.collectAsState()
+    val hasUnreadInbox by viewModel.hasUnreadInbox.collectAsState()
     var projectToRename by remember { mutableStateOf<Project?>(null) }
     var selectedBottomTab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingAiTool by remember { mutableStateOf<AiToolId?>(null) }
+    var pendingEditorTool by remember { mutableStateOf<String?>(null) }
+    var showTeleprompterDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     
@@ -68,16 +76,18 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.navigateToEditor.collect { projectId ->
-            onNavigateToEditor(projectId)
+        viewModel.navigateToEditorWithTool.collect { (projectId, tool) ->
+            onNavigateToEditorWithTool(projectId, tool)
         }
     }
 
     val multipleMediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
         onResult = { uris: List<Uri> ->
+            val tool = pendingEditorTool
+            pendingEditorTool = null
             if (uris.isNotEmpty()) {
-                viewModel.createNewProject(uris.map { it.toString() })
+                viewModel.createNewProject(uris.map { it.toString() }, initialTool = tool)
             }
         }
     )
@@ -90,6 +100,13 @@ fun HomeScreen(
             }
         }
     )
+
+    if (showTeleprompterDialog) {
+        TeleprompterStudioDialog(
+            initialText = "",
+            onDismiss = { showTeleprompterDialog = false }
+        )
+    }
 
     projectToRename?.let { project ->
         RenameProjectDialog(
@@ -120,14 +137,9 @@ fun HomeScreen(
             } else {
                 FPEditBottomNavigation(
                     selectedTab = selectedBottomTab,
-                    hasUnreadInbox = inboxUiState.unreadCount > 0,
-                    onTabSelected = { index, label ->
-                        when (index) {
-                            0, 1, 3, 4 -> selectedBottomTab = index
-                            else -> scope.launch {
-                                snackbarHostState.showSnackbar("$label estará disponível em breve.")
-                            }
-                        }
+                    hasUnreadInbox = hasUnreadInbox,
+                    onTabSelected = { index, _ ->
+                        selectedBottomTab = index
                     }
                 )
             }
@@ -137,6 +149,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             when (selectedBottomTab) {
                 1 -> {
@@ -149,9 +162,27 @@ fun HomeScreen(
                         }
                     )
                 }
+                2 -> {
+                    AiLabScreen(
+                        onNavigateToEditor = onNavigateToEditor,
+                        onNavigateToTranscribe = onNavigateToTranscribe,
+                        onNavigateToAudioConvert = onNavigateToAudioConvert,
+                        onShowMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        initialToolToOpen = pendingAiTool,
+                        onInitialToolConsumed = { pendingAiTool = null }
+                    )
+                }
                 3 -> {
                     InboxScreen(
-                        viewModel = inboxViewModel
+                        onShowMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        }
                     )
                 }
                 4 -> {
@@ -164,6 +195,7 @@ fun HomeScreen(
                             )
                         },
                         onOpenDraftsTab = { selectedBottomTab = 0 },
+                        onOpenLegalSection = onNavigateToLegal,
                         onShowMessage = { msg ->
                             scope.launch {
                                 snackbarHostState.showSnackbar(msg)
@@ -172,11 +204,7 @@ fun HomeScreen(
                     )
                 }
                 else -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                ) {
+                Column(modifier = Modifier.fillMaxSize()) {
                     HomeHeader(
                         userProfile = authProfile,
                         avatarUriOverride = effectiveAvatarUri,
@@ -188,7 +216,13 @@ fun HomeScreen(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
 
                     PrimaryActionsRow(
                         onNewVideoClick = {
@@ -222,12 +256,58 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     QuickToolsGrid(
-                        onToolClick = {
-                            multipleMediaPickerLauncher.launch(
-                                PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                                )
-                            )
+                        onToolClick = { toolName ->
+                            when (toolName) {
+                                "AutoCut" -> {
+                                    pendingAiTool = AiToolId.AUTOCUT
+                                    selectedBottomTab = 2
+                                }
+                                "Teleprompter" -> {
+                                    showTeleprompterDialog = true
+                                }
+                                "Legendas" -> {
+                                    pendingEditorTool = "captions"
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                                "Efeitos" -> {
+                                    pendingEditorTool = "effects"
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                                "Stickers" -> {
+                                    pendingEditorTool = "stickers"
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                                "Ajustar" -> {
+                                    pendingEditorTool = "adjust"
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                                "Filtros" -> {
+                                    pendingEditorTool = "filters"
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                                "Proporção" -> {
+                                    pendingEditorTool = "ratio"
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                                else -> {
+                                    pendingEditorTool = null
+                                    multipleMediaPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                            }
                         }
                     )
 
@@ -258,6 +338,7 @@ fun HomeScreen(
                     )
 
                     Spacer(modifier = Modifier.height(20.dp))
+                    }
                 }
             }
             }

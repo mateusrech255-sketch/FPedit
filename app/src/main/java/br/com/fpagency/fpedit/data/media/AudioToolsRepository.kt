@@ -190,16 +190,20 @@ class AudioToolsRepository @Inject constructor(
         val allClips = mutableListOf<SubtitleClip>()
         var lastNonSuccessStatus: TranscriptionStatus? = null
         var lastErrorMsg: String? = null
+        var resolvedLanguageTag: String? = config.language.bcp47Tag
 
         for (source in sources) {
             val output = speechTranscriber.transcribeClip(
                 uriString = source.uriString,
                 sourceStartUs = source.sourceStartUs,
                 sourceEndUs = source.sourceEndUs,
-                languageTag = config.language.bcp47Tag,
+                languageTag = resolvedLanguageTag,
                 onProgress = onProgress
             )
             if (output.status == TranscriptionStatus.SUCCESS && output.segments.isNotEmpty()) {
+                if (resolvedLanguageTag == null && !output.detectedLanguage.isNullOrBlank()) {
+                    resolvedLanguageTag = output.detectedLanguage
+                }
                 val chunked = buildCapCutSubtitleClips(
                     segments = output.segments,
                     timelineStartUs = source.timelineStartUs,
@@ -224,7 +228,7 @@ class AudioToolsRepository @Inject constructor(
         }
 
         val finalClips = if (config.removeFillerWords) {
-            removeFillerWords(allClips)
+            removeFillerWords(allClips, resolvedLanguageTag)
         } else {
             allClips
         }
@@ -243,12 +247,33 @@ class AudioToolsRepository @Inject constructor(
         }
     }
 
-    fun removeFillerWords(clips: List<SubtitleClip>): List<SubtitleClip> {
+    fun removeFillerWords(
+        clips: List<SubtitleClip>,
+        languageTag: String? = null
+    ): List<SubtitleClip> {
         return clips.mapNotNull { clip ->
-            val cleanedWords = cleanFillerWordList(clip.words, clip.text)
+            val cleanedWords = cleanFillerWordList(clip.words, clip.text, languageTag)
             val cleanedText = cleanedWords.joinToString(" ") { it.text }.trim()
             if (cleanedText.isBlank()) {
                 null
+            } else if (clip.words.isNotEmpty() && cleanedWords.isNotEmpty()) {
+                val firstOffset = cleanedWords.first().startOffsetUs.coerceAtLeast(0L)
+                val lastEnd = cleanedWords.last().endOffsetUs.coerceAtLeast(firstOffset + 60_000L)
+                val newStartUs = clip.startPositionUs + firstOffset
+                val newDurationUs = (lastEnd - firstOffset)
+                    .coerceAtLeast(300_000L)
+                    .coerceAtMost(clip.durationUs)
+                val rebasedWords = cleanedWords.map { w ->
+                    val wStart = (w.startOffsetUs - firstOffset).coerceIn(0L, newDurationUs)
+                    val wEnd = (w.endOffsetUs - firstOffset).coerceIn(wStart + 60_000L, newDurationUs)
+                    w.copy(startOffsetUs = wStart, endOffsetUs = wEnd)
+                }
+                clip.copy(
+                    text = cleanedText,
+                    startPositionUs = newStartUs,
+                    durationUs = newDurationUs,
+                    words = rebasedWords
+                )
             } else {
                 val updatedWords = if (cleanedWords.isNotEmpty()) {
                     cleanedWords
@@ -360,9 +385,10 @@ class AudioToolsRepository @Inject constructor(
             val prevWord = chunk.lastOrNull()
             val gapMs = if (prevWord != null) word.startMs - prevWord.endMs else 0L
             val lastChar = prevWord?.text?.lastOrNull()
-            val endsSentence = lastChar != null && lastChar in charArrayOf('.', '!', '?', ',') && chunk.size >= 2
+            val endsClause = lastChar != null && lastChar in charArrayOf('.', '!', '?', ',', ';', ':') && chunk.size >= 2
+            val endsShortSentence = lastChar != null && lastChar in charArrayOf('.', '!', '?') && chunk.isNotEmpty() && gapMs >= 250L
             val exceedsLength = chunk.size >= 5 || (charCount + word.text.length + 1 > 28 && chunk.isNotEmpty())
-            if (chunk.isNotEmpty() && (gapMs > 550L || endsSentence || exceedsLength)) {
+            if (chunk.isNotEmpty() && (gapMs > 450L || endsClause || endsShortSentence || exceedsLength)) {
                 flushChunk()
             }
             chunk.add(word)
@@ -370,12 +396,31 @@ class AudioToolsRepository @Inject constructor(
         }
         flushChunk()
 
+        // Garante zero sobreposição temporal entre legendas consecutivas rápidas
+        for (i in 0 until result.lastIndex) {
+            val current = result[i]
+            val next = result[i + 1]
+            val maxAllowedEndUs = next.startPositionUs - 15_000L
+            if (current.startPositionUs + current.durationUs > maxAllowedEndUs &&
+                next.startPositionUs > current.startPositionUs + 160_000L
+            ) {
+                val clampedDur = (maxAllowedEndUs - current.startPositionUs).coerceAtLeast(145_000L)
+                val clampedWords = current.words.map { w ->
+                    val wStart = w.startOffsetUs.coerceIn(0L, clampedDur)
+                    val wEnd = w.endOffsetUs.coerceIn(wStart, clampedDur)
+                    w.copy(startOffsetUs = wStart, endOffsetUs = wEnd)
+                }
+                result[i] = current.copy(durationUs = clampedDur, words = clampedWords)
+            }
+        }
+
         return result
     }
 
     private fun cleanFillerWordList(
         words: List<SubtitleWord>,
-        fallbackText: String
+        fallbackText: String,
+        languageTag: String? = null
     ): List<SubtitleWord> {
         val sourceWords = if (words.isNotEmpty()) {
             words
@@ -383,16 +428,19 @@ class AudioToolsRepository @Inject constructor(
             fallbackText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
                 .map { SubtitleWord(it, 0L, 0L) }
         }
+        val isEnglish = languageTag?.startsWith("en", ignoreCase = true) == true
         val filtered = mutableListOf<SubtitleWord>()
         for (word in sourceWords) {
             val normalized = word.text
                 .lowercase(Locale.ROOT)
                 .replace(Regex("[^\\p{L}\\p{N}]"), "")
-            val isFiller = normalized in FILLER_WORDS
-            val prevNormalized = filtered.lastOrNull()?.text
-                ?.lowercase(Locale.ROOT)
-                ?.replace(Regex("[^\\p{L}\\p{N}]"), "")
-            val isConsecutiveRepeat = normalized.isNotEmpty() && normalized == prevNormalized
+            val isFiller = normalized in COMMON_FILLER_WORDS || (isEnglish && normalized == "um")
+            val prevWordText = filtered.lastOrNull()?.text.orEmpty()
+            val prevEndsWithPunctuation = prevWordText.lastOrNull()?.let { it in charArrayOf(',', '.', '!', '?', ';', ':') } == true
+            val prevNormalized = prevWordText
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[^\\p{L}\\p{N}]"), "")
+            val isConsecutiveRepeat = !prevEndsWithPunctuation && normalized.isNotEmpty() && normalized == prevNormalized
             if (!isFiller && !isConsecutiveRepeat) {
                 filtered.add(word)
             }
@@ -511,8 +559,8 @@ class AudioToolsRepository @Inject constructor(
     }
 
     companion object {
-        private val FILLER_WORDS = setOf(
-            "uh", "um", "uhm", "ahm", "hm", "hmm", "er", "eh", "éé", "né"
+        private val COMMON_FILLER_WORDS = setOf(
+            "uh", "uhm", "ahm", "hm", "hmm", "er", "éé", "ãhn", "ahn"
         )
     }
 }
