@@ -1,12 +1,15 @@
 package br.com.fpagency.fpedit
 
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -16,6 +19,9 @@ import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
 import br.com.fpagency.fpedit.data.preferences.toMorphicUserPreferences
+import br.com.fpagency.fpedit.feature.update.AppUpdateInfo
+import br.com.fpagency.fpedit.feature.update.AppUpdateViewModel
+import br.com.fpagency.fpedit.feature.update.ForceUpdateScreen
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -24,6 +30,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var userPreferencesRepository: UserPreferencesRepository
+
+    private val appUpdateViewModel: AppUpdateViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +44,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by userPreferencesRepository.userPreferences
                 .collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val requiredUpdate by appUpdateViewModel.updateInfo.collectAsStateWithLifecycle()
             val morphicPrefs = remember(
                 prefs.morphicThemeMode,
                 prefs.morphicQualityMode,
@@ -51,9 +60,9 @@ class MainActivity : ComponentActivity() {
                 morphicEnabled = prefs.morphicEnabled,
                 morphicPreferences = morphicPrefs,
             ) {
-                val isDark = Morphic.palette.isDark
-                LaunchedEffect(isDark) {
-                    val barStyle = if (isDark) {
+                val useDarkBars = requiredUpdate != null || Morphic.palette.isDark
+                LaunchedEffect(useDarkBars) {
+                    val barStyle = if (useDarkBars) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -63,7 +72,36 @@ class MainActivity : ComponentActivity() {
                         navigationBarStyle = barStyle,
                     )
                 }
-                br.com.fpagency.fpedit.core.navigation.FPEditNavigation()
+                val update = requiredUpdate
+                if (update != null) {
+                    ForceUpdateScreen(
+                        onUpdateClick = { openAppUpdate(update) },
+                        onBlockedBack = { moveTaskToBack(true) },
+                    )
+                } else {
+                    br.com.fpagency.fpedit.core.navigation.FPEditNavigation()
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appUpdateViewModel.checkForUpdates()
+    }
+
+    private fun openAppUpdate(update: AppUpdateInfo) {
+        val primaryIntent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching { startActivity(primaryIntent) }.isSuccess
+        if (!opened && update.releasePageUrl != update.downloadUrl) {
+            runCatching {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(update.releasePageUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
             }
         }
     }

@@ -45,9 +45,9 @@ class MeViewModel @Inject constructor(
     private val appVersion: String by lazy {
         try {
             val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pkgInfo.versionName ?: "1.0"
+            pkgInfo.versionName ?: "1.0.0"
         } catch (_: Exception) {
-            "1.0"
+            "1.0.0"
         }
     }
 

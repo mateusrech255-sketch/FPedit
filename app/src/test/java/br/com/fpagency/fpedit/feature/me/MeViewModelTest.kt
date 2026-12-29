@@ -51,7 +51,7 @@ class MeViewModelTest {
         every { authRepository.authState } returns authStateFlow
         every { context.packageName } returns "br.com.fpagency.fpedit"
         every { context.packageManager } returns packageManager
-        val pkgInfo = PackageInfo().apply { versionName = "1.0" }
+        val pkgInfo = PackageInfo().apply { versionName = "1.0.0" }
         @Suppress("DEPRECATION")
         every { packageManager.getPackageInfo("br.com.fpagency.fpedit", 0) } returns pkgInfo
         coEvery { userPreferencesRepository.calculateCacheSizeBytes() } returns 2_621_440L

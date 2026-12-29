@@ -2,4 +2,8 @@
     <string name="app_name">FPedit</string>
     <!-- Opcional: defina aqui o Web Client ID caso queira sobrescrever o default_web_client_id do google-services.json -->
     <string name="fp_web_client_id" translatable="false"></string>
+    <string name="force_update_title">Atualize o FPedit</string>
+    <string name="force_update_description">A nova versão já está disponível. É necessário atualizar o app para continuar acessando todos os recursos.</string>
+    <string name="force_update_button">Atualizar agora</string>
+    <string name="force_update_icon_cd">Atualização disponível</string>
 </resources>
