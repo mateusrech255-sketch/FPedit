@@ -31,9 +31,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicLoading
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSnackbarHost
+import br.com.fpagency.fpedit.core.morphic.context.MorphicContentType
+import br.com.fpagency.fpedit.core.morphic.context.MorphicEditingState
+import br.com.fpagency.fpedit.core.morphic.context.MorphicScreenKind
+import br.com.fpagency.fpedit.core.morphic.context.ProvideMorphicContext
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 import br.com.fpagency.fpedit.domain.model.AudioClip
 import br.com.fpagency.fpedit.domain.model.AudioEnhancementSettings
 import br.com.fpagency.fpedit.domain.model.AutoCaptionConfig
@@ -78,6 +87,7 @@ import br.com.fpagency.fpedit.feature.editor.components.EditorBottomBar
 import br.com.fpagency.fpedit.feature.editor.components.EditorBottomTab
 import br.com.fpagency.fpedit.feature.editor.components.EditorPlayControlBar
 import br.com.fpagency.fpedit.feature.editor.components.EditorTopBar
+import br.com.fpagency.fpedit.feature.editor.components.CapCutProAssetDialog
 import br.com.fpagency.fpedit.feature.editor.components.EditorVideoPreview
 import br.com.fpagency.fpedit.feature.editor.components.EffectsCategoryDock
 import br.com.fpagency.fpedit.feature.editor.components.ExitEditorDialog
@@ -122,7 +132,9 @@ fun EditorScreen(
     modifier: Modifier = Modifier,
     projectId: String? = null,
     initialTool: String? = null,
-    viewModel: EditorViewModel = hiltViewModel()
+    onNavigateToSubscription: () -> Unit = {},
+    viewModel: EditorViewModel = hiltViewModel(),
+    cloudAssetsViewModel: EditorCloudAssetsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     LaunchedEffect(projectId) {
@@ -132,6 +144,7 @@ fun EditorScreen(
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val cloudUiState by cloudAssetsViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.feedbackMessage) {
@@ -139,6 +152,14 @@ fun EditorScreen(
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearFeedbackMessage()
+        }
+    }
+
+    LaunchedEffect(cloudUiState.errorMessage) {
+        val err = cloudUiState.errorMessage
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(err)
+            cloudAssetsViewModel.clearError()
         }
     }
 
@@ -402,11 +423,30 @@ fun EditorScreen(
         return
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+    val editorEditingState = when {
+        uiState.isRecordingVoiceover || uiState.isProcessingClipTool -> MorphicEditingState.HeavyProcessing
+        uiState.isPlaying -> MorphicEditingState.RealTimePlayback
+        else -> MorphicEditingState.TimelineEditing
+    }
+
+    ProvideMorphicContext(
+        screen = MorphicScreenKind.Editor,
+        selectedTool = activeSubPanel ?: activeCategory?.name,
+        editingState = editorEditingState,
+        contentType = MorphicContentType.Video,
+    ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Color(0xFF0A0B0E),
+        containerColor = if (morphicEnabled) Morphic.palette.canvas else Color(0xFF0A0B0E),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (morphicEnabled) {
+                MorphicSnackbarHost(snackbarHostState)
+            } else {
+                SnackbarHost(snackbarHostState)
+            }
+        },
         topBar = {
             if (!isFullscreen) {
                 EditorTopBar(
@@ -529,6 +569,15 @@ fun EditorScreen(
                             onSelectSticker = { preset ->
                                 viewModel.addViralSticker(preset)
                             },
+                            cloudStickers = cloudUiState.stickers,
+                            downloadingIds = cloudUiState.downloadingIds,
+                            isSyncingCloud = cloudUiState.isSyncing,
+                            onSelectCloudSticker = { asset ->
+                                cloudAssetsViewModel.selectCloudAsset(asset) { ready ->
+                                    viewModel.addCloudSticker(ready)
+                                }
+                            },
+                            onRefreshCloud = cloudAssetsViewModel::refreshCatalog,
                             onClose = {
                                 activeCategory = null
                                 activeSubPanel = null
@@ -912,7 +961,11 @@ fun EditorScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = Color(0xFF00D8F5))
+                if (morphicEnabled) {
+                    MorphicLoading(diameter = 36.dp)
+                } else {
+                    CircularProgressIndicator(color = Color(0xFF00D8F5))
+                }
             }
         } else {
             Column(
@@ -983,6 +1036,18 @@ fun EditorScreen(
                     onResizeTextOverlay = { trackId, clipId, fontSize ->
                         viewModel.updateTextOverlay(trackId, clipId, fontSize = fontSize)
                     },
+                    onDeleteTextOverlay = { trackId, clipId ->
+                        if (uiState.selectedClipId == clipId) {
+                            activeSubPanel = null
+                        }
+                        viewModel.removeClip(trackId, clipId)
+                    },
+                    onDeleteClip = { trackId, clipId ->
+                        if (uiState.selectedClipId == clipId) {
+                            activeSubPanel = null
+                        }
+                        viewModel.removeClip(trackId, clipId)
+                    },
                     onMoveOverlayClip = { trackId, clipId, x, y ->
                         viewModel.updateOverlayClip(trackId, clipId, posX = x, posY = y)
                     },
@@ -992,12 +1057,22 @@ fun EditorScreen(
                     onRotateOverlayClip = { trackId, clipId, rotation ->
                         viewModel.updateOverlayClip(trackId, clipId, rotation = rotation)
                     },
+                    onTransformOverlayClip = { trackId, clipId, x, y, scale, rotation ->
+                        viewModel.updateOverlayClip(
+                            trackId = trackId,
+                            clipId = clipId,
+                            posX = x,
+                            posY = y,
+                            scale = scale,
+                            rotation = rotation
+                        )
+                    },
                     onOpenTextEditor = { trackId, clipId ->
                         viewModel.selectClip(trackId, clipId)
                         activeCategory = EditorBottomTab.TEXT
                         activeSubPanel = "text_edit"
                     },
-                    onTransformSubtitle = { trackId, clipId, fontSize, positionY ->
+                    onTransformSubtitle = { trackId, clipId, fontSize, positionY, rotation ->
                         if (uiState.selectedClipId != clipId) {
                             viewModel.selectClip(trackId, clipId)
                         }
@@ -1005,7 +1080,8 @@ fun EditorScreen(
                             targetClipId = clipId,
                             applyToAll = subtitleApplyToAll,
                             fontSize = fontSize,
-                            positionY = positionY
+                            positionY = positionY,
+                            rotation = rotation
                         )
                     },
                     onOpenSubtitleEditor = { trackId, clipId ->
@@ -1225,6 +1301,15 @@ fun EditorScreen(
                             onClearEffects = { applyToAll ->
                                 viewModel.clearVideoEffects(applyToAll)
                             },
+                            cloudEffects = cloudUiState.effects,
+                            downloadingIds = cloudUiState.downloadingIds,
+                            isSyncingCloud = cloudUiState.isSyncing,
+                            onSelectCloudEffect = { asset, applyToAll ->
+                                cloudAssetsViewModel.selectCloudAsset(asset) { ready ->
+                                    viewModel.toggleVideoEffect(ready.id, applyToAll)
+                                }
+                            },
+                            onRefreshCloud = cloudAssetsViewModel::refreshCatalog,
                             onClose = { activeSubPanel = null }
                         )
                     }
@@ -1548,6 +1633,69 @@ fun EditorScreen(
                         TextInlineEditorPanel(
                             initial = editingTarget,
                             videoDurationUs = videoSpanUs,
+                            cloudTextStyles = cloudUiState.textStyles,
+                            downloadingIds = cloudUiState.downloadingIds,
+                            isSyncingCloud = cloudUiState.isSyncing,
+                            onSelectCloudTextStyle = { asset, onReady ->
+                                cloudAssetsViewModel.selectCloudAsset(asset, onReady)
+                            },
+                            onRefreshCloud = cloudAssetsViewModel::refreshCatalog,
+                            onLiveUpdateStyled = { content, font, color, bg, stroke, shadow, size, dur, anim, isPersistent ->
+                                val tId = selectedTrack?.id ?: return@TextInlineEditorPanel
+                                val cId = editingTarget?.id ?: return@TextInlineEditorPanel
+                                viewModel.updateTextOverlay(
+                                    trackId = tId,
+                                    clipId = cId,
+                                    content = content,
+                                    fontFamily = font,
+                                    color = color,
+                                    backgroundColor = bg,
+                                    clearBackground = bg == null,
+                                    fontSize = size,
+                                    durationUs = dur,
+                                    animation = anim,
+                                    isPersistent = isPersistent,
+                                    strokeColor = stroke,
+                                    clearStroke = stroke == null,
+                                    shadowColor = shadow,
+                                    clearShadow = shadow == null
+                                )
+                            },
+                            onConfirmStyled = { content, font, color, bg, stroke, shadow, size, dur, anim, isPersistent ->
+                                if (editingTarget != null && selectedTrack != null) {
+                                    viewModel.updateTextOverlay(
+                                        trackId = selectedTrack.id,
+                                        clipId = editingTarget.id,
+                                        content = content,
+                                        fontFamily = font,
+                                        color = color,
+                                        backgroundColor = bg,
+                                        clearBackground = bg == null,
+                                        fontSize = size,
+                                        durationUs = dur,
+                                        animation = anim,
+                                        isPersistent = isPersistent,
+                                        strokeColor = stroke,
+                                        clearStroke = stroke == null,
+                                        shadowColor = shadow,
+                                        clearShadow = shadow == null
+                                    )
+                                } else {
+                                    viewModel.addTextOverlay(
+                                        content = content,
+                                        fontFamily = font,
+                                        color = color,
+                                        backgroundColor = bg,
+                                        fontSize = size,
+                                        durationUs = dur,
+                                        animation = anim,
+                                        isPersistent = isPersistent,
+                                        strokeColor = stroke,
+                                        shadowColor = shadow
+                                    )
+                                }
+                                activeSubPanel = null
+                            },
                             onLiveUpdate = { content, font, color, bg, size, dur, anim, isPersistent ->
                                 val tId = selectedTrack?.id ?: return@TextInlineEditorPanel
                                 val cId = editingTarget?.id ?: return@TextInlineEditorPanel
@@ -1604,6 +1752,15 @@ fun EditorScreen(
                             onApplyFilter = { filterId, applyAll ->
                                 viewModel.applyFilterToClip(filterId, applyAll)
                             },
+                            cloudFilters = cloudUiState.filters,
+                            downloadingIds = cloudUiState.downloadingIds,
+                            isSyncingCloud = cloudUiState.isSyncing,
+                            onSelectCloudFilter = { asset, applyAll ->
+                                cloudAssetsViewModel.selectCloudAsset(asset) { ready ->
+                                    viewModel.applyFilterToClip(ready.id, applyAll)
+                                }
+                            },
+                            onRefreshCloud = cloudAssetsViewModel::refreshCatalog,
                             onClose = { activeSubPanel = null }
                         )
                     }
@@ -1674,6 +1831,19 @@ fun EditorScreen(
                                     targetClipId = transitionTargetClipId ?: activeOrSelectedVideo?.id
                                 )
                             },
+                            cloudTransitions = cloudUiState.transitions,
+                            downloadingIds = cloudUiState.downloadingIds,
+                            isSyncingCloud = cloudUiState.isSyncing,
+                            onSelectCloudTransition = { asset, durUs ->
+                                cloudAssetsViewModel.selectCloudAsset(asset) { ready ->
+                                    viewModel.applyTransitionToClip(
+                                        transitionId = ready.id,
+                                        durationUs = durUs,
+                                        targetClipId = transitionTargetClipId ?: activeOrSelectedVideo?.id
+                                    )
+                                }
+                            },
+                            onRefreshCloud = cloudAssetsViewModel::refreshCatalog,
                             onClose = {
                                 activeSubPanel = null
                                 transitionTargetClipId = null
@@ -1811,6 +1981,18 @@ fun EditorScreen(
             progress = uiState.processingToolProgress,
             modifier = Modifier.fillMaxSize()
         )
+    }
+
+    cloudUiState.proLockedPromptAsset?.let { lockedAsset ->
+        CapCutProAssetDialog(
+            asset = lockedAsset,
+            onUpgradeClick = {
+                cloudAssetsViewModel.dismissProSheet()
+                onNavigateToSubscription()
+            },
+            onDismiss = cloudAssetsViewModel::dismissProSheet
+        )
+    }
     }
 }
 

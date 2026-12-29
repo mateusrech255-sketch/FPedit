@@ -16,6 +16,8 @@ import br.com.fpagency.fpedit.data.media.ThumbnailRepository
 import br.com.fpagency.fpedit.data.media.TranscriptionStatus
 import br.com.fpagency.fpedit.data.media.VideoFreezeAndReverseRepository
 import br.com.fpagency.fpedit.data.project.ProjectRepository
+import br.com.fpagency.fpedit.domain.assets.CloudAssetRuntimeRegistry
+import br.com.fpagency.fpedit.domain.assets.CloudCreativeAsset
 import br.com.fpagency.fpedit.domain.model.AdjustParamType
 import br.com.fpagency.fpedit.domain.model.AdjustQualityCatalog
 import br.com.fpagency.fpedit.domain.model.AudioClip
@@ -300,8 +302,14 @@ class EditorViewModel @Inject constructor(
     fun removeSelectedClip() {
         val trackId = _localUiState.value.selectedTrackId ?: return
         val clipId = _localUiState.value.selectedClipId ?: return
+        removeClip(trackId = trackId, clipId = clipId)
+    }
+
+    fun removeClip(trackId: String, clipId: String) {
         timelineEngine.removeClip(trackId = trackId, clipId = clipId)
-        selectClip(null, null)
+        if (_localUiState.value.selectedClipId == clipId) {
+            selectClip(null, null)
+        }
         markDirtyAndPersist()
     }
 
@@ -2287,6 +2295,83 @@ class EditorViewModel @Inject constructor(
         }
     }
 
+    fun addCloudSticker(asset: CloudCreativeAsset) {
+        val payload = CloudAssetRuntimeRegistry.getSticker(asset.id) ?: return
+        val proj = timelineEngine.currentProject
+        val startUs = mediaPlayerController.currentPositionUs.value.coerceAtLeast(0L)
+        val extraPath = asset.localExtraFilePath?.takeIf { it.isNotBlank() && File(it).exists() }
+
+        if (payload.kind.equals("graphic", ignoreCase = true) && extraPath != null) {
+            val existingOverlayTrack = proj.tracks.firstOrNull { it.type == TrackType.OVERLAY }
+            val overlayTrackTemplate = existingOverlayTrack ?: TimelineTrack(
+                id = UUID.randomUUID().toString(),
+                projectId = proj.id,
+                type = TrackType.OVERLAY,
+                name = "Stickers",
+                clips = emptyList(),
+                isMuted = true,
+                isVisible = true,
+                volume = 0f,
+                order = 2
+            )
+            val overlayClip = OverlayClip(
+                id = UUID.randomUUID().toString(),
+                sourceUri = Uri.fromFile(File(extraPath)).toString(),
+                isImage = true,
+                startPositionUs = startUs,
+                sourceStartUs = 0L,
+                sourceEndUs = payload.durationUs,
+                durationUs = payload.durationUs,
+                positionX = payload.positionX.coerceIn(0.08f, 0.92f),
+                positionY = payload.positionY.coerceIn(0.08f, 0.92f),
+                scale = payload.scale.coerceIn(0.16f, 0.95f),
+                animation = ClipAnimationConfig(inPresetId = payload.animationIn)
+            )
+            timelineEngine.addClipOrCreateTrack(
+                targetTrackId = existingOverlayTrack?.id,
+                newTrackTemplate = overlayTrackTemplate,
+                clip = overlayClip
+            )
+            selectClip(overlayTrackTemplate.id, overlayClip.id)
+        } else {
+            val existingTextTrack = proj.tracks.firstOrNull { it.type == TrackType.TEXT }
+            val textTrackTemplate = existingTextTrack ?: TimelineTrack(
+                id = UUID.randomUUID().toString(),
+                projectId = proj.id,
+                type = TrackType.TEXT,
+                name = "Texto",
+                clips = emptyList(),
+                isMuted = false,
+                isVisible = true,
+                volume = 1.0f,
+                order = 3
+            )
+            val stickerText = TextOverlay(
+                id = UUID.randomUUID().toString(),
+                content = payload.text.ifBlank { asset.name },
+                startPositionUs = startUs,
+                durationUs = payload.durationUs,
+                fontSize = 22f,
+                color = payload.textColorHex,
+                positionX = payload.positionX.coerceIn(0.08f, 0.92f),
+                positionY = payload.positionY.coerceIn(0.08f, 0.92f),
+                animation = "zoom",
+                fontFamily = "bold",
+                backgroundColor = payload.bgColorHex,
+                strokeColor = payload.accentColorHex,
+                shadowColor = payload.accentColorHex
+            )
+            timelineEngine.addClipOrCreateTrack(
+                targetTrackId = existingTextTrack?.id,
+                newTrackTemplate = textTrackTemplate,
+                clip = stickerText
+            )
+            selectClip(textTrackTemplate.id, stickerText.id)
+        }
+        markDirtyAndPersist()
+        showFeedback("Sticker \"${asset.name}\" adicionado")
+    }
+
     fun addTextOverlay(
         content: String,
         fontFamily: String = "sans",
@@ -2295,7 +2380,9 @@ class EditorViewModel @Inject constructor(
         fontSize: Float = 24f,
         durationUs: Long = 3_000_000L,
         animation: String? = "fade",
-        isPersistent: Boolean = false
+        isPersistent: Boolean = false,
+        strokeColor: String? = null,
+        shadowColor: String? = null
     ) {
         if (content.isBlank()) return
         val proj = timelineEngine.currentProject
@@ -2334,7 +2421,9 @@ class EditorViewModel @Inject constructor(
             animation = animation,
             fontFamily = fontFamily,
             backgroundColor = backgroundColor,
-            isPersistent = isPersistent
+            isPersistent = isPersistent,
+            strokeColor = strokeColor,
+            shadowColor = shadowColor
         )
 
         timelineEngine.addClipOrCreateTrack(
@@ -2357,7 +2446,11 @@ class EditorViewModel @Inject constructor(
         fontSize: Float? = null,
         durationUs: Long? = null,
         animation: String? = null,
-        isPersistent: Boolean? = null
+        isPersistent: Boolean? = null,
+        strokeColor: String? = null,
+        clearStroke: Boolean = false,
+        shadowColor: String? = null,
+        clearShadow: Boolean = false
     ) {
         val fullVideoDurationUs = resolveFullVideoDurationUs(timelineEngine.currentProject).coerceAtLeast(500_000L)
         timelineEngine.updateClip(trackId, clipId, rippleFollowingOnVideo = false) { target ->
@@ -2379,7 +2472,9 @@ class EditorViewModel @Inject constructor(
                 startPositionUs = nextStartUs,
                 durationUs = nextDurationUs,
                 animation = animation ?: target.animation,
-                isPersistent = nextPersistent
+                isPersistent = nextPersistent,
+                strokeColor = if (clearStroke) null else (strokeColor ?: target.strokeColor),
+                shadowColor = if (clearShadow) null else (shadowColor ?: target.shadowColor)
             )
         }
         markDirtyAndPersist()
@@ -2815,6 +2910,7 @@ class EditorViewModel @Inject constructor(
         clearStroke: Boolean = false,
         fontSize: Float? = null,
         positionY: Float? = null,
+        rotation: Float? = null,
         animation: String? = null
     ) {
         val proj = timelineEngine.currentProject
@@ -2836,6 +2932,7 @@ class EditorViewModel @Inject constructor(
                     strokeColor = if (clearStroke) null else (strokeColor ?: clip.strokeColor),
                     fontSize = fontSize?.coerceIn(6f, 56f) ?: clip.fontSize,
                     positionY = positionY?.coerceIn(0.08f, 0.94f) ?: clip.positionY,
+                    rotation = rotation?.coerceIn(-180f, 180f) ?: clip.rotation,
                     animation = nextAnim,
                     words = words
                 )

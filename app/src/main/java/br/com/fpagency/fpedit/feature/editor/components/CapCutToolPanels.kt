@@ -64,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.fpagency.fpedit.domain.assets.CloudCreativeAsset
+import coil.compose.AsyncImage
+import java.io.File
 import br.com.fpagency.fpedit.domain.model.AudioClip
 import br.com.fpagency.fpedit.domain.model.AudioEnhancementSettings
 import br.com.fpagency.fpedit.domain.model.AutoReframePreset
@@ -1323,7 +1326,12 @@ fun VideoEffectsInlinePanel(
     onToggleEffect: (effectId: String, applyToAll: Boolean) -> Unit,
     onClearEffects: (applyToAll: Boolean) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudEffects: List<CloudCreativeAsset> = emptyList(),
+    downloadingIds: Set<String> = emptySet(),
+    isSyncingCloud: Boolean = false,
+    onSelectCloudEffect: (CloudCreativeAsset, Boolean) -> Unit = { _, _ -> },
+    onRefreshCloud: () -> Unit = {}
 ) {
     var applyToAll by remember { mutableStateOf(false) }
     val activeSet = remember(activeEffects) { activeEffects.toSet() }
@@ -1336,16 +1344,28 @@ fun VideoEffectsInlinePanel(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            InlinePanelHeader(
-                title = "Efeitos Visuais (FX)",
-                subtitle = if (activeSet.isEmpty()) "Nenhum" else "${activeSet.size} ativo(s)",
-                onReset = if (activeSet.isNotEmpty()) {
-                    { onClearEffects(applyToAll) }
-                } else {
-                    null
-                },
-                onConfirm = onClose
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    InlinePanelHeader(
+                        title = "Efeitos Visuais (FX)",
+                        subtitle = if (activeSet.isEmpty()) "Nenhum" else "${activeSet.size} ativo(s)",
+                        onReset = if (activeSet.isNotEmpty()) {
+                            { onClearEffects(applyToAll) }
+                        } else {
+                            null
+                        },
+                        onConfirm = onClose
+                    )
+                }
+                if (cloudEffects.isNotEmpty() || isSyncingCloud) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CloudCatalogSyncChip(isSyncing = isSyncingCloud, onClick = onRefreshCloud)
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -1396,6 +1416,54 @@ fun VideoEffectsInlinePanel(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
+                    }
+                }
+
+                cloudEffects.forEach { asset ->
+                    val isSelected = asset.id in activeSet
+                    val isDownloading = asset.id in downloadingIds
+                    val accent = parseComposeColor(asset.accentHex, CapCutCyan)
+                    Box(
+                        modifier = Modifier
+                            .width(92.dp)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(buildAssetPreviewBrush(asset))
+                            .border(
+                                width = if (isSelected) 2.dp else 0.9.dp,
+                                color = if (isSelected) CapCutCyan else accent.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onSelectCloudEffect(asset, applyToAll) }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = asset.badge ?: "FX",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 7.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = asset.name,
+                                color = Color.White,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        CloudAssetStatusBadges(
+                            isDownloaded = asset.isDownloaded,
+                            isDownloading = isDownloading,
+                            isPro = asset.isPro,
+                            modifier = Modifier.matchParentSize()
+                        )
                     }
                 }
             }
@@ -1541,8 +1609,14 @@ fun AudioFadeControlPanel(
 fun StickersInlinePanel(
     onSelectSticker: (ViralStickerPreset) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudStickers: List<CloudCreativeAsset> = emptyList(),
+    downloadingIds: Set<String> = emptySet(),
+    isSyncingCloud: Boolean = false,
+    onSelectCloudSticker: (CloudCreativeAsset) -> Unit = {},
+    onRefreshCloud: () -> Unit = {}
 ) {
+    var showCloudTab by remember { mutableStateOf(cloudStickers.isNotEmpty()) }
     var selectedCategory by remember { mutableStateOf(StickerCategory.VIRAL) }
     val stickers = remember(selectedCategory) { ViralStickerCatalog.presetsFor(selectedCategory) }
 
@@ -1554,21 +1628,51 @@ fun StickersInlinePanel(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            InlinePanelHeader(
-                title = "Stickers & CTAs Virais",
-                subtitle = "1 toque para adicionar na agulha",
-                onConfirm = onClose
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    InlinePanelHeader(
+                        title = "Stickers & CTAs Virais",
+                        subtitle = "1 toque para adicionar na agulha",
+                        onConfirm = onClose
+                    )
+                }
+                if (cloudStickers.isNotEmpty() || isSyncingCloud) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CloudCatalogSyncChip(isSyncing = isSyncingCloud, onClick = onRefreshCloud)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (cloudStickers.isNotEmpty()) {
+                    FilterChip(
+                        selected = showCloudTab,
+                        onClick = { showCloudTab = true },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CapCutCyan,
+                            selectedLabelColor = Color(0xFF061318),
+                            containerColor = CapCutCardBg,
+                            labelColor = Color.White
+                        ),
+                        label = { Text("Nuvem", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                    )
+                }
                 StickerCategory.entries.forEach { cat ->
-                    val selected = selectedCategory == cat
+                    val selected = !showCloudTab && selectedCategory == cat
                     FilterChip(
                         selected = selected,
-                        onClick = { selectedCategory = cat },
+                        onClick = {
+                            showCloudTab = false
+                            selectedCategory = cat
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CapCutCyan,
                             selectedLabelColor = Color(0xFF061318),
@@ -1586,26 +1690,70 @@ fun StickersInlinePanel(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                stickers.forEach { sticker ->
-                    val bgColor = sticker.bgColorHex?.let { parseComposeColor(it, CapCutCardBg) } ?: CapCutCardBg
-                    val fgColor = parseComposeColor(sticker.textColorHex, Color.White)
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = bgColor,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
-                            .clickable { onSelectSticker(sticker) }
-                    ) {
-                        Text(
-                            text = sticker.text,
-                            color = fgColor,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                if (showCloudTab && cloudStickers.isNotEmpty()) {
+                    cloudStickers.forEach { asset ->
+                        val isDownloading = asset.id in downloadingIds
+                        val pngPath = asset.localExtraFilePath?.takeIf { it.isNotBlank() && File(it).exists() }
+                        Box(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .height(58.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(buildAssetPreviewBrush(asset))
+                                .border(0.9.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                                .clickable { onSelectCloudSticker(asset) }
+                        ) {
+                            if (pngPath != null) {
+                                AsyncImage(
+                                    model = File(pngPath),
+                                    contentDescription = asset.name,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(6.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = asset.previewText ?: asset.name,
+                                    color = Color.White,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = 6.dp)
+                                )
+                            }
+                            CloudAssetStatusBadges(
+                                isDownloaded = asset.isDownloaded,
+                                isDownloading = isDownloading,
+                                isPro = asset.isPro,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
+                    }
+                } else {
+                    stickers.forEach { sticker ->
+                        val bgColor = sticker.bgColorHex?.let { parseComposeColor(it, CapCutCardBg) } ?: CapCutCardBg
+                        val fgColor = parseComposeColor(sticker.textColorHex, Color.White)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = bgColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
+                                .clickable { onSelectSticker(sticker) }
+                        ) {
+                            Text(
+                                text = sticker.text,
+                                color = fgColor,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }

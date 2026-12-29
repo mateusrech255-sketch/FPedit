@@ -13,6 +13,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import br.com.fpagency.fpedit.core.auth.UserProfile
+import br.com.fpagency.fpedit.core.morphic.performance.MorphicQuality
+import br.com.fpagency.fpedit.core.morphic.performance.MorphicQualityMode
+import br.com.fpagency.fpedit.core.morphic.theme.MorphicUserPreferences
+import br.com.fpagency.fpedit.core.morphic.tokens.MorphicThemeMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -52,8 +56,69 @@ data class UserPreferences(
     val autoSaveDraft: Boolean = true,
     val snapGuidesEnabled: Boolean = true,
     val highQualityPreview: Boolean = true,
-    val lastAdDirectLinkShownAtMs: Long = 0L
+    val lastAdDirectLinkShownAtMs: Long = 0L,
+    val morphicEnabled: Boolean = true,
+    val morphicThemeMode: String = "dark",
+    val morphicQualityMode: String = "auto",
+    val morphicHapticsEnabled: Boolean = true,
+    val morphicReduceMotion: Boolean = false,
+    val subscriptionPlan: String = "free",
+    val creditsBalance: Int = 0,
+    val subscriptionMonthlyQuota: Int = 0,
+    val subscriptionBillingCycle: String = "monthly",
+    val subscriptionExpiresAtMs: Long = 0L,
+    val isSubscriptionAdmin: Boolean = false,
+    val pendingBillingOrderNsu: String? = null,
+    val pendingBillingCheckoutUrl: String? = null
 )
+
+fun UserPreferences.hasActivePaidPlan(nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (isSubscriptionAdmin || subscriptionPlan.equals("admin", ignoreCase = true)) {
+        return true
+    }
+    val normalizedPlan = subscriptionPlan.lowercase()
+    val isPaidTier = normalizedPlan == "creator" || normalizedPlan == "pro" || normalizedPlan == "studio"
+    if (!isPaidTier) return false
+    return subscriptionExpiresAtMs <= 0L || subscriptionExpiresAtMs > nowMs
+}
+
+fun UserPreferences.formattedPlanBadge(nowMs: Long = System.currentTimeMillis()): String {
+    if (isSubscriptionAdmin || subscriptionPlan.equals("admin", ignoreCase = true)) {
+        return "ADMIN"
+    }
+    if (!hasActivePaidPlan(nowMs)) {
+        return "PRO"
+    }
+    return when (subscriptionPlan.lowercase()) {
+        "studio" -> "STUDIO"
+        "pro" -> "PRO"
+        "creator" -> "CREATOR"
+        else -> "PRO"
+    }
+}
+
+fun UserPreferences.toMorphicUserPreferences(): MorphicUserPreferences {
+    val themeMode = when (morphicThemeMode) {
+        "light" -> MorphicThemeMode.Light
+        "amoled" -> MorphicThemeMode.Amoled
+        "high_contrast" -> MorphicThemeMode.HighContrast
+        "adaptive" -> MorphicThemeMode.Adaptive
+        else -> MorphicThemeMode.Dark
+    }
+    val qualityMode = when (morphicQualityMode) {
+        "essential" -> MorphicQualityMode.Fixed(MorphicQuality.Essential)
+        "balanced" -> MorphicQualityMode.Fixed(MorphicQuality.Balanced)
+        "advanced" -> MorphicQualityMode.Fixed(MorphicQuality.Advanced)
+        "ultra" -> MorphicQualityMode.Fixed(MorphicQuality.Ultra)
+        else -> MorphicQualityMode.Auto
+    }
+    return MorphicUserPreferences(
+        hapticsEnabled = morphicHapticsEnabled,
+        reduceMotion = morphicReduceMotion,
+        qualityMode = qualityMode,
+        themeMode = themeMode
+    )
+}
 
 fun UserPreferences.toCachedUserProfileOrNull(): UserProfile? {
     val uid = authUid?.takeIf { it.isNotBlank() } ?: return null
@@ -100,6 +165,19 @@ class UserPreferencesRepository @Inject constructor(
         val SNAP_GUIDES = booleanPreferencesKey("snap_guides_enabled")
         val HIGH_QUALITY_PREVIEW = booleanPreferencesKey("high_quality_preview")
         val LAST_AD_DIRECT_LINK_SHOWN_AT_MS = longPreferencesKey("last_ad_direct_link_shown_at_ms")
+        val MORPHIC_ENABLED = booleanPreferencesKey("morphic_enabled")
+        val MORPHIC_THEME_MODE = stringPreferencesKey("morphic_theme_mode")
+        val MORPHIC_QUALITY_MODE = stringPreferencesKey("morphic_quality_mode")
+        val MORPHIC_HAPTICS_ENABLED = booleanPreferencesKey("morphic_haptics_enabled")
+        val MORPHIC_REDUCE_MOTION = booleanPreferencesKey("morphic_reduce_motion")
+        val SUBSCRIPTION_PLAN = stringPreferencesKey("subscription_plan")
+        val CREDITS_BALANCE = intPreferencesKey("credits_balance")
+        val SUBSCRIPTION_MONTHLY_QUOTA = intPreferencesKey("subscription_monthly_quota")
+        val SUBSCRIPTION_BILLING_CYCLE = stringPreferencesKey("subscription_billing_cycle")
+        val SUBSCRIPTION_EXPIRES_AT_MS = longPreferencesKey("subscription_expires_at_ms")
+        val IS_SUBSCRIPTION_ADMIN = booleanPreferencesKey("is_subscription_admin")
+        val PENDING_BILLING_ORDER_NSU = stringPreferencesKey("pending_billing_order_nsu")
+        val PENDING_BILLING_CHECKOUT_URL = stringPreferencesKey("pending_billing_checkout_url")
     }
 
     val userPreferences: Flow<UserPreferences> = context.userPrefsDataStore.data
@@ -134,7 +212,20 @@ class UserPreferencesRepository @Inject constructor(
                 autoSaveDraft = prefs[Keys.AUTO_SAVE_DRAFT] ?: true,
                 snapGuidesEnabled = prefs[Keys.SNAP_GUIDES] ?: true,
                 highQualityPreview = prefs[Keys.HIGH_QUALITY_PREVIEW] ?: true,
-                lastAdDirectLinkShownAtMs = prefs[Keys.LAST_AD_DIRECT_LINK_SHOWN_AT_MS] ?: 0L
+                lastAdDirectLinkShownAtMs = prefs[Keys.LAST_AD_DIRECT_LINK_SHOWN_AT_MS] ?: 0L,
+                morphicEnabled = prefs[Keys.MORPHIC_ENABLED] ?: true,
+                morphicThemeMode = prefs[Keys.MORPHIC_THEME_MODE] ?: "dark",
+                morphicQualityMode = prefs[Keys.MORPHIC_QUALITY_MODE] ?: "auto",
+                morphicHapticsEnabled = prefs[Keys.MORPHIC_HAPTICS_ENABLED] ?: true,
+                morphicReduceMotion = prefs[Keys.MORPHIC_REDUCE_MOTION] ?: false,
+                subscriptionPlan = prefs[Keys.SUBSCRIPTION_PLAN]?.takeIf { it.isNotBlank() } ?: "free",
+                creditsBalance = (prefs[Keys.CREDITS_BALANCE] ?: 0).coerceAtLeast(0),
+                subscriptionMonthlyQuota = (prefs[Keys.SUBSCRIPTION_MONTHLY_QUOTA] ?: 0).coerceAtLeast(0),
+                subscriptionBillingCycle = prefs[Keys.SUBSCRIPTION_BILLING_CYCLE]?.takeIf { it.isNotBlank() } ?: "monthly",
+                subscriptionExpiresAtMs = prefs[Keys.SUBSCRIPTION_EXPIRES_AT_MS] ?: 0L,
+                isSubscriptionAdmin = prefs[Keys.IS_SUBSCRIPTION_ADMIN] ?: false,
+                pendingBillingOrderNsu = prefs[Keys.PENDING_BILLING_ORDER_NSU]?.takeIf { it.isNotBlank() },
+                pendingBillingCheckoutUrl = prefs[Keys.PENDING_BILLING_CHECKOUT_URL]?.takeIf { it.isNotBlank() }
             )
         }
 
@@ -245,7 +336,58 @@ class UserPreferencesRepository @Inject constructor(
             prefs.remove(Keys.AUTH_LEVEL)
             prefs.remove(Keys.AUTH_STATUS)
             prefs.remove(Keys.AUTH_EMAIL_VERIFIED)
+            prefs.remove(Keys.SUBSCRIPTION_PLAN)
+            prefs.remove(Keys.CREDITS_BALANCE)
+            prefs.remove(Keys.SUBSCRIPTION_MONTHLY_QUOTA)
+            prefs.remove(Keys.SUBSCRIPTION_BILLING_CYCLE)
+            prefs.remove(Keys.SUBSCRIPTION_EXPIRES_AT_MS)
+            prefs.remove(Keys.IS_SUBSCRIPTION_ADMIN)
+            prefs.remove(Keys.PENDING_BILLING_ORDER_NSU)
+            prefs.remove(Keys.PENDING_BILLING_CHECKOUT_URL)
         }
+    }
+
+    suspend fun saveSubscriptionStatus(
+        plan: String,
+        creditsBalance: Int,
+        monthlyQuota: Int,
+        billingCycle: String,
+        expiresAtMs: Long?,
+        isAdmin: Boolean
+    ) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[Keys.SUBSCRIPTION_PLAN] = plan.ifBlank { "free" }.lowercase()
+            prefs[Keys.CREDITS_BALANCE] = creditsBalance.coerceAtLeast(0)
+            prefs[Keys.SUBSCRIPTION_MONTHLY_QUOTA] = monthlyQuota.coerceAtLeast(0)
+            prefs[Keys.SUBSCRIPTION_BILLING_CYCLE] = billingCycle.ifBlank { "monthly" }.lowercase()
+            prefs[Keys.SUBSCRIPTION_EXPIRES_AT_MS] = expiresAtMs ?: 0L
+            prefs[Keys.IS_SUBSCRIPTION_ADMIN] = isAdmin
+        }
+    }
+
+    suspend fun updateCachedCreditsBalance(creditsBalance: Int) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[Keys.CREDITS_BALANCE] = creditsBalance.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun savePendingBillingOrder(orderNsu: String?, checkoutUrl: String?) {
+        context.userPrefsDataStore.edit { prefs ->
+            if (orderNsu.isNullOrBlank()) {
+                prefs.remove(Keys.PENDING_BILLING_ORDER_NSU)
+            } else {
+                prefs[Keys.PENDING_BILLING_ORDER_NSU] = orderNsu
+            }
+            if (checkoutUrl.isNullOrBlank()) {
+                prefs.remove(Keys.PENDING_BILLING_CHECKOUT_URL)
+            } else {
+                prefs[Keys.PENDING_BILLING_CHECKOUT_URL] = checkoutUrl
+            }
+        }
+    }
+
+    suspend fun hasActivePaidSubscription(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return getSnapshot().hasActivePaidPlan(nowMs)
     }
 
     suspend fun updateDefaultExportQuality(
@@ -280,6 +422,22 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun updateMorphicPreferences(
+        enabled: Boolean? = null,
+        themeMode: String? = null,
+        qualityMode: String? = null,
+        hapticsEnabled: Boolean? = null,
+        reduceMotion: Boolean? = null
+    ) {
+        context.userPrefsDataStore.edit { prefs ->
+            enabled?.let { prefs[Keys.MORPHIC_ENABLED] = it }
+            themeMode?.let { prefs[Keys.MORPHIC_THEME_MODE] = it }
+            qualityMode?.let { prefs[Keys.MORPHIC_QUALITY_MODE] = it }
+            hapticsEnabled?.let { prefs[Keys.MORPHIC_HAPTICS_ENABLED] = it }
+            reduceMotion?.let { prefs[Keys.MORPHIC_REDUCE_MOTION] = it }
+        }
+    }
+
     suspend fun resetDefaults() {
         context.userPrefsDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_RESOLUTION] = "1080p"
@@ -290,6 +448,11 @@ class UserPreferencesRepository @Inject constructor(
             prefs[Keys.AUTO_SAVE_DRAFT] = true
             prefs[Keys.SNAP_GUIDES] = true
             prefs[Keys.HIGH_QUALITY_PREVIEW] = true
+            prefs[Keys.MORPHIC_ENABLED] = true
+            prefs[Keys.MORPHIC_THEME_MODE] = "dark"
+            prefs[Keys.MORPHIC_QUALITY_MODE] = "auto"
+            prefs[Keys.MORPHIC_HAPTICS_ENABLED] = true
+            prefs[Keys.MORPHIC_REDUCE_MOTION] = false
         }
     }
 

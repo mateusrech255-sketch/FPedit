@@ -19,6 +19,11 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import br.com.fpagency.fpedit.core.auth.AuthState
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicLoading
+import br.com.fpagency.fpedit.core.morphic.theme.LocalMorphicMotion
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
+import br.com.fpagency.fpedit.core.morphic.tokens.MorphicMotionTokens
 import br.com.fpagency.fpedit.feature.audioconvert.AudioConvertScreen
 import br.com.fpagency.fpedit.feature.auth.LoginScreen
 import br.com.fpagency.fpedit.feature.editor.EditorScreen
@@ -27,22 +32,32 @@ import br.com.fpagency.fpedit.feature.home.HomeScreen
 import br.com.fpagency.fpedit.feature.home.HomeViewModel
 import br.com.fpagency.fpedit.feature.legal.LegalScreen
 import br.com.fpagency.fpedit.feature.legal.LegalSection
+import br.com.fpagency.fpedit.feature.subscription.SubscriptionScreen
+import br.com.fpagency.fpedit.feature.subscription.SubscriptionSyncViewModel
 import br.com.fpagency.fpedit.feature.transcribe.TranscribeScreen
 
 @Composable
 fun FPEditNavigation(
     authSessionViewModel: AuthSessionViewModel = hiltViewModel()
 ) {
+    // Dispara sincronização silenciosa de plano e saldo de créditos IA para usuários autenticados
+    hiltViewModel<SubscriptionSyncViewModel>()
     val authState by authSessionViewModel.authState.collectAsStateWithLifecycle()
+    val morphicEnabled = LocalMorphicEnabled.current
+    val motion = LocalMorphicMotion.current
 
     if (authState is AuthState.Loading) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(if (morphicEnabled) Morphic.palette.canvas else MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            if (morphicEnabled) {
+                MorphicLoading()
+            } else {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
         }
         return
     }
@@ -77,10 +92,12 @@ fun FPEditNavigation(
             }
         },
         transitionSpec = {
-            fadeIn() togetherWith fadeOut()
+            fadeIn(motion.tweenSpec(MorphicMotionTokens.durationQuick)) togetherWith
+                fadeOut(motion.tweenSpec(MorphicMotionTokens.durationQuick))
         },
         popTransitionSpec = {
-            fadeIn() togetherWith fadeOut()
+            fadeIn(motion.tweenSpec(MorphicMotionTokens.durationQuick)) togetherWith
+                fadeOut(motion.tweenSpec(MorphicMotionTokens.durationQuick))
         },
         entryProvider = { key ->
             when (key) {
@@ -110,6 +127,9 @@ fun FPEditNavigation(
                         },
                         onNavigateToLegal = { section ->
                             backStack.add(LegalRoute(section.key))
+                        },
+                        onNavigateToSubscription = {
+                            backStack.add(SubscriptionRoute)
                         }
                     )
                 }
@@ -121,6 +141,9 @@ fun FPEditNavigation(
                         onNavigateBack = { backStack.removeLastOrNull() },
                         onNavigateToExport = { projectId ->
                             backStack.add(ExportRoute(projectId))
+                        },
+                        onNavigateToSubscription = {
+                            backStack.add(SubscriptionRoute)
                         }
                     )
                 }
@@ -158,6 +181,19 @@ fun FPEditNavigation(
                             if (backStack.size > 1) {
                                 backStack.removeLastOrNull()
                             }
+                        }
+                    )
+                }
+
+                is SubscriptionRoute -> NavEntry(key) {
+                    SubscriptionScreen(
+                        onNavigateBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeLastOrNull()
+                            }
+                        },
+                        onOpenLegalSection = { section ->
+                            backStack.add(LegalRoute(section.key))
                         }
                     )
                 }

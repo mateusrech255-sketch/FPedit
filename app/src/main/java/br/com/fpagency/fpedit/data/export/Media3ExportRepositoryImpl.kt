@@ -80,6 +80,8 @@ import br.com.fpagency.fpedit.domain.model.ClipKeyframe
 import br.com.fpagency.fpedit.domain.model.ClipMask
 import br.com.fpagency.fpedit.domain.model.ClipStabilization
 import br.com.fpagency.fpedit.domain.model.ExportSettings
+import br.com.fpagency.fpedit.domain.assets.CloudAssetRuntimeRegistry
+import br.com.fpagency.fpedit.domain.assets.TransitionEvaluator
 import br.com.fpagency.fpedit.domain.model.ImageAdjustments
 import br.com.fpagency.fpedit.domain.model.KeyframeInterpolator
 import br.com.fpagency.fpedit.domain.model.KeyframeTransform
@@ -504,6 +506,7 @@ class Media3ExportRepositoryImpl @Inject constructor(
                         }
 
                         val effectiveBg = clip.effectiveBackground(project)
+                        val hasGeometricTransition = TransitionEvaluator.hasGeometricMotion(clip.transitionIn)
                         val hasCanvasTransform = abs(clip.canvasScale - 1.0f) > 0.005f ||
                             abs(clip.canvasOffsetX - 0.5f) > 0.005f ||
                             abs(clip.canvasOffsetY - 0.5f) > 0.005f ||
@@ -512,7 +515,8 @@ class Media3ExportRepositoryImpl @Inject constructor(
                             clip.keyframes.isNotEmpty() ||
                             clip.mask.isActive() ||
                             clip.backgroundRemoval.isActive() ||
-                            clip.animation.isActive()
+                            clip.animation.isActive() ||
+                            hasGeometricTransition
                         if (effectiveBg.type != CanvasBackgroundType.NONE || hasCanvasTransform) {
                             clipVideoEffects.add(
                                 CanvasBackgroundGlEffect(
@@ -527,7 +531,9 @@ class Media3ExportRepositoryImpl @Inject constructor(
                                     opacity = clip.opacity,
                                     keyframes = clip.keyframes,
                                     animation = clip.animation,
-                                    clipDurationUs = clip.durationUs
+                                    clipDurationUs = clip.durationUs,
+                                    transitionIn = clip.transitionIn,
+                                    transitionDurationUs = clip.transitionDurationUs
                                 )
                             )
                         }
@@ -727,7 +733,9 @@ class Media3ExportRepositoryImpl @Inject constructor(
                     -0.04f, -0.03f, -0.02f, 1f
                 )
             }
-            else -> null
+            else -> CloudAssetRuntimeRegistry.getFilter(filterId)?.toGlColumnMajor4x4()?.let { matrix ->
+                RgbMatrix { _, _ -> matrix }
+            }
         }
     }
 
@@ -939,21 +947,17 @@ private class TimelineCanvasBitmapOverlay(
 
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
-        // 1. Transition overlay (Fade / Flash)
+        // 1. Transition overlay (built-in & cloud CapCut transitions)
         if (activeTransition != null) {
             val dur = activeTransition.transitionDurationUs.coerceAtLeast(100_000L)
             val progress = ((presentationTimeUs - activeTransition.startPositionUs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-            when (activeTransition.transitionIn) {
-                "fade" -> {
-                    paint.alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
-                    paint.color = Color.argb(paint.alpha, 0, 0, 0)
-                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-                }
-                "flash" -> {
-                    val alpha = ((1f - progress) * 220).toInt().coerceIn(0, 255)
-                    paint.color = Color.argb(alpha, 255, 255, 255)
-                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-                }
+            val evaluated = TransitionEvaluator.evaluate(activeTransition.transitionIn, progress)
+            if (evaluated.overlayAlpha > 0.005f && !evaluated.overlayColorHex.isNullOrBlank()) {
+                val baseColor = parseAndroidColor(evaluated.overlayColorHex, Color.BLACK)
+                val alphaInt = (evaluated.overlayAlpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+                paint.color = Color.argb(alphaInt, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                paint.alpha = alphaInt
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
         }
 
@@ -1051,10 +1055,23 @@ private class TimelineCanvasBitmapOverlay(
             val sizeMult = (if (textItem.animation == "zoom") (0.5f + 0.5f * animProgress) else 1f) * kf.scale.coerceAtLeast(0.1f)
             val slideOffsetY = if (textItem.animation == "slide") (1f - animProgress) * 40f * scaleFactor else 0f
 
+            val customFontPath = CloudAssetRuntimeRegistry.getFontFilePath(textItem.fontFamily)
+            val customTypeface = customFontPath?.let { path ->
+                runCatching {
+                    val f = File(path)
+                    if (f.exists()) Typeface.createFromFile(f) else null
+                }.getOrNull()
+            }
             textPaint.color = parseAndroidColor(textItem.color, Color.WHITE)
             textPaint.alpha = (textPaint.alpha * alphaMult).toInt().coerceIn(0, 255)
             textPaint.textSize = textItem.fontSize * scaleFactor * sizeMult
-            textPaint.typeface = when (textItem.fontFamily) {
+            textPaint.style = Paint.Style.FILL
+            textPaint.clearShadowLayer()
+            textItem.shadowColor?.let { shadowHex ->
+                val sc = parseAndroidColor(shadowHex, Color.BLACK)
+                textPaint.setShadowLayer(8f * scaleFactor, 0f, 0f, sc)
+            }
+            textPaint.typeface = customTypeface ?: when (textItem.fontFamily) {
                 "serif" -> Typeface.SERIF
                 "mono" -> Typeface.MONOSPACE
                 "bold" -> Typeface.DEFAULT_BOLD
@@ -1096,7 +1113,23 @@ private class TimelineCanvasBitmapOverlay(
             }
 
             canvas.translate(left, top)
+            textItem.strokeColor?.let { strokeHex ->
+                val strokePaint = TextPaint(textPaint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (3.2f * scaleFactor).coerceAtLeast(2f)
+                    strokeJoin = Paint.Join.ROUND
+                    color = parseAndroidColor(strokeHex, Color.BLACK)
+                    alpha = (Color.alpha(color) * alphaMult).toInt().coerceIn(0, 255)
+                    clearShadowLayer()
+                }
+                val strokeLayout = StaticLayout.Builder
+                    .obtain(textItem.content, 0, textItem.content.length, strokePaint, maxTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .build()
+                strokeLayout.draw(canvas)
+            }
             staticLayout.draw(canvas)
+            textPaint.clearShadowLayer()
             canvas.restore()
         }
 
@@ -1175,6 +1208,11 @@ private class TimelineCanvasBitmapOverlay(
             val cy = sub.positionY * height
             val top = cy - drawHeight / 2f
 
+            canvas.save()
+            if (abs(sub.rotation) > 0.05f) {
+                canvas.rotate(sub.rotation, cx, cy)
+            }
+
             if (Color.alpha(bgColor) > 0) {
                 bgPaint.color = bgColor
                 bgPaint.alpha = (Color.alpha(bgColor) * alphaMult).toInt().coerceIn(0, 255)
@@ -1189,7 +1227,6 @@ private class TimelineCanvasBitmapOverlay(
                 canvas.drawRoundRect(bgRect, 10f * scaleFactor, 10f * scaleFactor, bgPaint)
             }
 
-            canvas.save()
             canvas.translate(cx - maxSubWidth / 2f, top)
             sub.strokeColor?.let { strokeHex ->
                 val strokePaint = TextPaint(textPaint).apply {
@@ -1239,7 +1276,8 @@ private class TimelineCanvasBitmapOverlay(
             val elapsed = (presentationTimeUs - t.startPositionUs).coerceAtLeast(0L)
             val animBucket = if (t.animation != "none" && elapsed < 350_000L) elapsed / frameBucketUs else -1L
             val kfBucket = if (t.keyframes.isNotEmpty()) presentationTimeUs / frameBucketUs else -1L
-            sb.append("tx:").append(t.id).append(':').append(animBucket).append(':').append(kfBucket).append(';')
+            sb.append("tx:").append(t.id).append(':').append(animBucket).append(':').append(kfBucket)
+                .append(':').append(t.strokeColor.orEmpty()).append(':').append(t.shadowColor.orEmpty()).append(';')
         }
         for (s in activeSubs) {
             val elapsed = (presentationTimeUs - s.startPositionUs).coerceAtLeast(0L)
@@ -1253,7 +1291,7 @@ private class TimelineCanvasBitmapOverlay(
             } else {
                 -2
             }
-            sb.append("sb:").append(s.id).append(':').append(animBucket).append(':').append(wordIdx).append(';')
+            sb.append("sb:").append(s.id).append(':').append(animBucket).append(':').append(wordIdx).append(':').append(s.rotation.toInt()).append(';')
         }
         return sb.toString()
     }
@@ -1454,7 +1492,9 @@ private class CanvasBackgroundGlEffect(
     private val opacity: Float = 1.0f,
     private val keyframes: List<ClipKeyframe> = emptyList(),
     private val animation: ClipAnimationConfig = ClipAnimationConfig(),
-    private val clipDurationUs: Long = 0L
+    private val clipDurationUs: Long = 0L,
+    private val transitionIn: String? = null,
+    private val transitionDurationUs: Long = 500_000L
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         return CanvasBackgroundShaderProgram(
@@ -1470,7 +1510,9 @@ private class CanvasBackgroundGlEffect(
             opacity = opacity,
             keyframes = keyframes,
             animation = animation,
-            clipDurationUs = clipDurationUs
+            clipDurationUs = clipDurationUs,
+            transitionIn = transitionIn,
+            transitionDurationUs = transitionDurationUs
         )
     }
 }
@@ -1489,7 +1531,9 @@ private class CanvasBackgroundShaderProgram(
     opacity: Float = 1.0f,
     private val keyframes: List<ClipKeyframe> = emptyList(),
     private val animation: ClipAnimationConfig = ClipAnimationConfig(),
-    private val clipDurationUs: Long = 0L
+    private val clipDurationUs: Long = 0L,
+    private val transitionIn: String? = null,
+    private val transitionDurationUs: Long = 500_000L
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private val glProgram: GlProgram
@@ -1563,6 +1607,13 @@ private class CanvasBackgroundShaderProgram(
             fallbackTransform
         }
         val animDelta = ClipAnimationEvaluator.evaluate(animation, localTimeUs, clipDurationUs)
+        val transEval = if (!transitionIn.isNullOrBlank() && transitionIn != "none") {
+            val dur = transitionDurationUs.coerceAtLeast(100_000L)
+            val progress = (localTimeUs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            TransitionEvaluator.evaluate(transitionIn, progress)
+        } else {
+            null
+        }
 
         val outW = targetWidth.coerceAtLeast(2).toFloat()
         val outH = targetHeight.coerceAtLeast(2).toFloat()
@@ -1571,13 +1622,14 @@ private class CanvasBackgroundShaderProgram(
 
         val fitW = if (inAspect > outAspect) 1.0f else (inAspect / outAspect)
         val fitH = if (inAspect > outAspect) (outAspect / inAspect) else 1.0f
-        val fgW = (fitW * kf.scale * animDelta.scaleMultiplier).coerceAtLeast(0.01f)
-        val fgH = (fitH * kf.scale * animDelta.scaleMultiplier).coerceAtLeast(0.01f)
+        val transScale = transEval?.scaleMultiplier ?: 1f
+        val fgW = (fitW * kf.scale * animDelta.scaleMultiplier * transScale).coerceAtLeast(0.01f)
+        val fgH = (fitH * kf.scale * animDelta.scaleMultiplier * transScale).coerceAtLeast(0.01f)
 
-        val fgCenterX = (kf.positionX + animDelta.offsetXFraction).coerceIn(-1.5f, 2.5f)
-        val fgCenterY = 1.0f - (kf.positionY + animDelta.offsetYFraction).coerceIn(-1.5f, 2.5f)
-        val fgRotationRad = Math.toRadians((kf.rotation + animDelta.rotationDeltaDegrees).toDouble()).toFloat()
-        val fgOpacity = (kf.opacity * animDelta.alphaMultiplier).coerceIn(0f, 1f)
+        val fgCenterX = (kf.positionX + animDelta.offsetXFraction + (transEval?.offsetXFraction ?: 0f)).coerceIn(-1.5f, 2.5f)
+        val fgCenterY = 1.0f - (kf.positionY + animDelta.offsetYFraction + (transEval?.offsetYFraction ?: 0f)).coerceIn(-1.5f, 2.5f)
+        val fgRotationRad = Math.toRadians((kf.rotation + animDelta.rotationDeltaDegrees + (transEval?.rotationDegrees ?: 0f)).toDouble()).toFloat()
+        val fgOpacity = (kf.opacity * animDelta.alphaMultiplier * (transEval?.clipAlphaMultiplier ?: 1f)).coerceIn(0f, 1f)
 
         val blurCropX = if (inAspect > outAspect) (outAspect / inAspect) else 1.0f
         val blurCropY = if (inAspect > outAspect) 1.0f else (inAspect / outAspect)

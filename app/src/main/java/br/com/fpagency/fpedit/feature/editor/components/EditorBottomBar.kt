@@ -45,6 +45,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditTheme
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.editor.MorphicEditingDock
+import br.com.fpagency.fpedit.core.morphic.navigation.MorphicBarItem
 
 /**
  * Abas principais (Nível 1) da barra de ferramentas inferior estilo CapCut.
@@ -71,6 +74,25 @@ fun EditorBottomBar(
     selectedTab: EditorBottomTab? = null,
     onTabSelected: (EditorBottomTab) -> Unit = {},
 ) {
+    if (LocalMorphicEnabled.current) {
+        val dockItems = remember {
+            EditorBottomTab.entries.map { tab ->
+                MorphicBarItem(
+                    key = tab.name,
+                    label = tab.label,
+                    icon = tab.icon,
+                )
+            }
+        }
+        MorphicEditingDock(
+            items = dockItems,
+            selectedIndex = selectedTab?.ordinal,
+            onSelect = { index -> onTabSelected(EditorBottomTab.entries[index]) },
+            modifier = modifier,
+        )
+        return
+    }
+
     val scrollState = rememberScrollState()
 
     Surface(

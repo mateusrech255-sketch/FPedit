@@ -32,6 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSnackbarHost
+import br.com.fpagency.fpedit.core.morphic.context.MorphicContentType
+import br.com.fpagency.fpedit.core.morphic.context.MorphicEditingState
+import br.com.fpagency.fpedit.core.morphic.context.MorphicScreenKind
+import br.com.fpagency.fpedit.core.morphic.context.ProvideMorphicContext
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 import br.com.fpagency.fpedit.domain.model.Project
 import br.com.fpagency.fpedit.feature.ai.AiLabScreen
 import br.com.fpagency.fpedit.feature.ai.AiToolId
@@ -51,11 +58,16 @@ fun HomeScreen(
     onNavigateToTranscribe: () -> Unit = {},
     onNavigateToAudioConvert: () -> Unit = {},
     onNavigateToLegal: (LegalSection) -> Unit = {},
+    onNavigateToSubscription: () -> Unit = {},
 ) {
     val projects by viewModel.projects.collectAsState()
     val authProfile by viewModel.authProfile.collectAsState()
     val effectiveAvatarUri by viewModel.effectiveAvatarUri.collectAsState()
     val hasUnreadInbox by viewModel.hasUnreadInbox.collectAsState()
+    val subscriptionPlan by viewModel.subscriptionPlan.collectAsState()
+    val subscriptionPlanBadge by viewModel.subscriptionPlanBadge.collectAsState()
+    val creditsBalance by viewModel.creditsBalance.collectAsState()
+    val isSubscriptionAdmin by viewModel.isSubscriptionAdmin.collectAsState()
     var projectToRename by remember { mutableStateOf<Project?>(null) }
     var selectedBottomTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingAiTool by remember { mutableStateOf<AiToolId?>(null) }
@@ -119,11 +131,36 @@ fun HomeScreen(
         )
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+    val homeScreenKind = when (selectedBottomTab) {
+        1 -> MorphicScreenKind.Templates
+        2 -> MorphicScreenKind.AiLab
+        3 -> MorphicScreenKind.Inbox
+        4 -> MorphicScreenKind.Profile
+        else -> MorphicScreenKind.Home
+    }
+    val homeEditingState = if (isSelectionMode) {
+        MorphicEditingState.Selecting
+    } else {
+        MorphicEditingState.Browsing
+    }
+
+    ProvideMorphicContext(
+        screen = homeScreenKind,
+        editingState = homeEditingState,
+        contentType = if (selectedBottomTab == 2) MorphicContentType.AiGeneration else MorphicContentType.General,
+    ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Color(0xFF0A0B0E),
+        containerColor = if (morphicEnabled) Morphic.palette.canvas else Color(0xFF0A0B0E),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (morphicEnabled) {
+                MorphicSnackbarHost(snackbarHostState)
+            } else {
+                SnackbarHost(snackbarHostState)
+            }
+        },
         bottomBar = {
             if (isSelectionMode) {
                 SelectionBottomBar(
@@ -173,7 +210,11 @@ fun HomeScreen(
                             }
                         },
                         initialToolToOpen = pendingAiTool,
-                        onInitialToolConsumed = { pendingAiTool = null }
+                        onInitialToolConsumed = { pendingAiTool = null },
+                        creditsBalance = creditsBalance,
+                        subscriptionPlan = subscriptionPlan,
+                        isSubscriptionAdmin = isSubscriptionAdmin,
+                        onNavigateToSubscription = onNavigateToSubscription
                     )
                 }
                 3 -> {
@@ -196,6 +237,7 @@ fun HomeScreen(
                         },
                         onOpenDraftsTab = { selectedBottomTab = 0 },
                         onOpenLegalSection = onNavigateToLegal,
+                        onOpenSubscription = onNavigateToSubscription,
                         onShowMessage = { msg ->
                             scope.launch {
                                 snackbarHostState.showSnackbar(msg)
@@ -208,12 +250,9 @@ fun HomeScreen(
                     HomeHeader(
                         userProfile = authProfile,
                         avatarUriOverride = effectiveAvatarUri,
+                        planBadgeText = subscriptionPlanBadge,
                         onAvatarClick = { selectedBottomTab = 4 },
-                        onProClick = {
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Todos os recursos de edição já estão liberados.")
-                            }
-                        }
+                        onProClick = onNavigateToSubscription
                     )
 
                     Column(
@@ -343,5 +382,6 @@ fun HomeScreen(
             }
             }
         }
+    }
     }
 }

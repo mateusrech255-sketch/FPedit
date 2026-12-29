@@ -22,8 +22,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.text.font.FontFamily
+import android.graphics.Typeface
+import br.com.fpagency.fpedit.domain.assets.CloudAssetRuntimeRegistry
 import br.com.fpagency.fpedit.domain.model.CanvasBackgroundPreset
 import br.com.fpagency.fpedit.domain.model.ImageAdjustments
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.pow
 
@@ -97,7 +101,7 @@ fun getComposeColorMatrixForFilter(filterId: String?): ColorMatrix? {
                 0f, 0f, 0f, 1f, 0f
             )
         )
-        else -> null
+        else -> CloudAssetRuntimeRegistry.getFilter(filterId)?.toComposeColorMatrixValues()?.let { ColorMatrix(it) }
     }
 }
 
@@ -333,7 +337,21 @@ fun parseComposeColor(hex: String, fallback: Color = Color.White): Color {
     }
 }
 
+private val cloudFontFamilyCache = ConcurrentHashMap<String, FontFamily>()
+
 fun parseComposeFontFamily(fontKey: String): FontFamily {
+    val customPath = CloudAssetRuntimeRegistry.getFontFilePath(fontKey)
+    if (!customPath.isNullOrBlank()) {
+        cloudFontFamilyCache[customPath]?.let { return it }
+        val loaded = runCatching {
+            val file = File(customPath)
+            if (file.exists()) FontFamily(Typeface.createFromFile(file)) else null
+        }.getOrNull()
+        if (loaded != null) {
+            cloudFontFamilyCache[customPath] = loaded
+            return loaded
+        }
+    }
     return when (fontKey) {
         "serif" -> FontFamily.Serif
         "mono" -> FontFamily.Monospace

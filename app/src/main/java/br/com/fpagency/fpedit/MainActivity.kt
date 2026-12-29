@@ -7,11 +7,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditTheme
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
+import br.com.fpagency.fpedit.data.preferences.UserPreferences
+import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
+import br.com.fpagency.fpedit.data.preferences.toMorphicUserPreferences
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var userPreferencesRepository: UserPreferencesRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureHighRefreshRateDisplay()
@@ -21,7 +34,35 @@ class MainActivity : ComponentActivity() {
         )
         window.isNavigationBarContrastEnforced = false
         setContent {
-            FPeditTheme(darkTheme = true, dynamicColor = false) {
+            val prefs by userPreferencesRepository.userPreferences
+                .collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val morphicPrefs = remember(
+                prefs.morphicThemeMode,
+                prefs.morphicQualityMode,
+                prefs.morphicHapticsEnabled,
+                prefs.morphicReduceMotion,
+            ) {
+                prefs.toMorphicUserPreferences()
+            }
+
+            FPeditTheme(
+                darkTheme = true,
+                dynamicColor = false,
+                morphicEnabled = prefs.morphicEnabled,
+                morphicPreferences = morphicPrefs,
+            ) {
+                val isDark = Morphic.palette.isDark
+                LaunchedEffect(isDark) {
+                    val barStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle,
+                    )
+                }
                 br.com.fpagency.fpedit.core.navigation.FPEditNavigation()
             }
         }

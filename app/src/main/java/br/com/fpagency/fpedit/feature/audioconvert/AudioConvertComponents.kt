@@ -53,6 +53,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicButton
+import br.com.fpagency.fpedit.core.morphic.components.MorphicToolbar
+import br.com.fpagency.fpedit.core.morphic.materials.MorphicMaterials
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -1028,6 +1032,26 @@ fun AudioConvertBottomBar(
     onConvertClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (LocalMorphicEnabled.current) {
+        MorphicToolbar(
+            modifier = modifier,
+            docked = true,
+            material = MorphicMaterials.Carbon,
+        ) {
+            MorphicButton(
+                text = if (hasResult) {
+                    "Converter Novamente (${selectedFormat.label})"
+                } else {
+                    "Converter para ${selectedFormat.label}"
+                },
+                leadingIcon = Icons.Rounded.Transform,
+                onClick = onConvertClick,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            )
+        }
+        return
+    }
+
     Surface(
         color = Color(0xFF0D0E13),
         modifier = modifier.fillMaxWidth()

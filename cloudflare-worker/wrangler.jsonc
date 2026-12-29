@@ -16,12 +16,30 @@
       "database_id": "0ccb192d-2cc7-4f2b-8b54-19b44a9169df"
     }
   ],
+  // Segredos da InfinitePay NAO devem ser colocados em "vars".
+  // Configure pelo terminal antes do deploy:
+  //   cd cloudflare-worker
+  //   npx wrangler secret put INFINITEPAY_HANDLE
+  //   npx wrangler secret put INFINITEPAY_API_KEY
+  //   (opcional) npx wrangler secret put INFINITEPAY_WEBHOOK_SECRET
+  "r2_buckets": [
+    {
+      "binding": "ASSETS_BUCKET",
+      "bucket_name": "fpedit-creative-assets"
+    }
+  ],
   "vars": {
     "FIREBASE_PROJECT_ID": "fp-agency---recrutador",
     "FIREBASE_PROJECT_NUMBER": "92795856829",
     "FIREBASE_ANDROID_APP_ID": "1:92795856829:android:e09147e89760fc68f694d4",
     "ENFORCE_APP_CHECK": "false",
     "FREE_STARTER_CREDITS": "2",
-    "ADMIN_EMAILS": "mateusrech255@gmail.com"
+    "ADMIN_EMAILS": "mateusrech255@gmail.com",
+    "INFINITEPAY_API_BASE_URL": "https://api.checkout.infinitepay.io",
+    "PLAN_CREATOR_PRICE_CENTS": "1990",
+    "PLAN_PRO_PRICE_CENTS": "3990",
+    "PLAN_STUDIO_PRICE_CENTS": "7990",
+    "ANNUAL_DISCOUNT_PERCENT": "20",
+    "CORS_ALLOWED_ORIGINS": "https://fpagency.com.br,https://www.fpagency.com.br"
   }
 }

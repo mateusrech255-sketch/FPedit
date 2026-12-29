@@ -23,6 +23,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -49,6 +52,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GridGoldenratio
@@ -58,6 +62,10 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.haptics.MorphicHapticEvent
+import br.com.fpagency.fpedit.core.morphic.theme.LocalMorphicHaptics
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,21 +85,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.preferredFrameRate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -103,6 +120,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,6 +136,7 @@ import br.com.fpagency.fpedit.domain.model.CanvasBackgroundCatalog
 import br.com.fpagency.fpedit.domain.model.CanvasBackgroundType
 import br.com.fpagency.fpedit.domain.model.Clip
 import br.com.fpagency.fpedit.domain.model.ClipAnimationEvaluator
+import br.com.fpagency.fpedit.domain.assets.TransitionEvaluator
 import br.com.fpagency.fpedit.domain.model.ClipMask
 import br.com.fpagency.fpedit.domain.model.ImageAdjustments
 import br.com.fpagency.fpedit.domain.model.KeyframeInterpolator
@@ -169,11 +188,14 @@ fun EditorVideoPreview(
     onMoveTextOverlay: (trackId: String, clipId: String, posX: Float, posY: Float) -> Unit = { _, _, _, _ -> },
     onTransformTextOverlay: (trackId: String, clipId: String, posX: Float, posY: Float, scale: Float, rotation: Float) -> Unit = { _, _, _, _, _, _ -> },
     onResizeTextOverlay: (trackId: String, clipId: String, fontSize: Float) -> Unit = { _, _, _ -> },
+    onDeleteTextOverlay: (trackId: String, clipId: String) -> Unit = { _, _ -> },
+    onDeleteClip: (trackId: String, clipId: String) -> Unit = { _, _ -> },
     onMoveOverlayClip: (trackId: String, clipId: String, posX: Float, posY: Float) -> Unit = { _, _, _, _ -> },
     onResizeOverlayClip: (trackId: String, clipId: String, scale: Float) -> Unit = { _, _, _ -> },
     onRotateOverlayClip: (trackId: String, clipId: String, rotation: Float) -> Unit = { _, _, _ -> },
+    onTransformOverlayClip: (trackId: String, clipId: String, posX: Float, posY: Float, scale: Float, rotation: Float) -> Unit = { _, _, _, _, _, _ -> },
     onOpenTextEditor: (trackId: String, clipId: String) -> Unit = { _, _ -> },
-    onTransformSubtitle: (trackId: String, clipId: String, fontSize: Float?, positionY: Float?) -> Unit = { _, _, _, _ -> },
+    onTransformSubtitle: (trackId: String, clipId: String, fontSize: Float?, positionY: Float?, rotation: Float?) -> Unit = { _, _, _, _, _ -> },
     onOpenSubtitleEditor: (trackId: String, clipId: String) -> Unit = { _, _ -> },
     onTransformMainVideo: (clipId: String, scale: Float, offsetX: Float, offsetY: Float, rotation: Float) -> Unit = { _, _, _, _, _ -> },
     onUpdateMask: (ClipMask) -> Unit = {},
@@ -448,9 +470,11 @@ fun EditorVideoPreview(
                 }
             }
 
+            var canvasCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             BoxWithConstraints(
                 modifier = canvasModifier
                     .clipToBounds()
+                    .onGloballyPositioned { canvasCoords = it }
                     .background(canvasBgColor)
                     .then(
                         if (!isFullscreen) {
@@ -590,27 +614,96 @@ fun EditorVideoPreview(
                         isKeyframeEditing ||
                         activeVideoClip.id == selectedClipId
                     )
+                val latestOnDeleteClip by rememberUpdatedState(onDeleteClip)
+                val latestOnDeleteTextOverlay by rememberUpdatedState(onDeleteTextOverlay)
+                val latestOnTransformOverlayClip by rememberUpdatedState(onTransformOverlayClip)
                 val latestOnTransformMainVideo by rememberUpdatedState(onTransformMainVideo)
+                val latestOnSelectClipGlobal by rememberUpdatedState(onSelectClip)
+
+                // Estado compartilhado de rotação/snap para vídeo, camada, texto e legenda
+                var activeRotateClipId by remember { mutableStateOf<String?>(null) }
+                var activeAngleSnapped by remember { mutableStateOf(false) }
+                var badgeClipId by remember { mutableStateOf<String?>(null) }
+                var prevGlobalAngleSnap by remember { mutableStateOf(false) }
+                LaunchedEffect(activeRotateClipId, activeAngleSnapped) {
+                    if (activeRotateClipId != null && activeAngleSnapped && !prevGlobalAngleSnap) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    prevGlobalAngleSnap = activeAngleSnapped
+                }
+                LaunchedEffect(activeRotateClipId) {
+                    if (activeRotateClipId != null) {
+                        badgeClipId = activeRotateClipId
+                    } else if (badgeClipId != null) {
+                        delay(650L)
+                        badgeClipId = null
+                    }
+                }
+
+                // Alça flutuante ativa renderizada por último para ficar sempre acima de todas as camadas
+                var pendingHandlesDraw: (@Composable () -> Unit)? = null
+
                 val bgGestureModifier = if (canDirectTransformVideo) {
                     Modifier.pointerInput(activeVideoClip.id, canvasWidthPx, canvasHeightPx) {
-                        detectTransformGestures { _, pan, zoom, rotationChange ->
-                            val hasGesture = pan != Offset.Zero || abs(zoom - 1f) > 0.004f || abs(rotationChange) > 0.15f
-                            if (!hasGesture) return@detectTransformGestures
-                            val rawScale = (liveVideoScale * zoom).coerceIn(0.25f, 3.0f)
-                            val snappedScale = if (abs(rawScale - 1f) < 0.025f) 1f else rawScale
-                            val rawX = (liveVideoOffsetX + pan.x / canvasWidthPx).coerceIn(0.0f, 1.0f)
-                            val rawY = (liveVideoOffsetY + pan.y / canvasHeightPx).coerceIn(0.0f, 1.0f)
-                            val snappedX = if (abs(rawX - 0.5f) < 0.025f) 0.5f else rawX
-                            val snappedY = if (abs(rawY - 0.5f) < 0.025f) 0.5f else rawY
-                            val rawRot = ((liveVideoRotation + rotationChange + 180f).mod(360f) - 180f)
-                            val snappedRot = if (abs(rawRot) < 2.5f) 0f else rawRot
-                            snapGuideX = snappedX == 0.5f
-                            snapGuideY = snappedY == 0.5f
-                            liveVideoScale = snappedScale
-                            liveVideoOffsetX = snappedX
-                            liveVideoOffsetY = snappedY
-                            liveVideoRotation = snappedRot
-                            latestOnTransformMainVideo(activeVideoClip.id, snappedScale, snappedX, snappedY, snappedRot)
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            val touchSlop = viewConfiguration.touchSlop
+                            var totalPan = Offset.Zero
+                            var isTransforming = false
+                            var didRotate = false
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount == 0) break
+                                    val pan = event.calculatePan()
+                                    val zoom = event.calculateZoom()
+                                    val rotationChange = event.calculateRotation()
+                                    totalPan += pan
+                                    if (!isTransforming) {
+                                        val movedPastSlop = totalPan.getDistance() > touchSlop
+                                        val multiTouch = pressedCount >= 2 && (abs(zoom - 1f) > 0.008f || abs(rotationChange) > 0.3f)
+                                        if (movedPastSlop || multiTouch) {
+                                            isTransforming = true
+                                        }
+                                    }
+                                    if (isTransforming) {
+                                        val hasGesture = pan != Offset.Zero || abs(zoom - 1f) > 0.004f || abs(rotationChange) > 0.15f
+                                        if (hasGesture) {
+                                            event.changes.forEach { it.consume() }
+                                            val rawScale = (liveVideoScale * zoom).coerceIn(0.25f, 3.0f)
+                                            val snappedScale = if (abs(rawScale - 1f) < 0.025f) 1f else rawScale
+                                            val rawX = (liveVideoOffsetX + pan.x / canvasWidthPx).coerceIn(0.0f, 1.0f)
+                                            val rawY = (liveVideoOffsetY + pan.y / canvasHeightPx).coerceIn(0.0f, 1.0f)
+                                            val snappedX = if (abs(rawX - 0.5f) < 0.025f) 0.5f else rawX
+                                            val snappedY = if (abs(rawY - 0.5f) < 0.025f) 0.5f else rawY
+                                            val (snappedRot, angleSnapped) = if (abs(rotationChange) > 0.15f) {
+                                                didRotate = true
+                                                activeRotateClipId = activeVideoClip.id
+                                                snapRotationAngle(liveVideoRotation + rotationChange)
+                                            } else {
+                                                liveVideoRotation to activeAngleSnapped
+                                            }
+                                            snapGuideX = snappedX == 0.5f
+                                            snapGuideY = snappedY == 0.5f
+                                            activeAngleSnapped = angleSnapped
+                                            liveVideoScale = snappedScale
+                                            liveVideoOffsetX = snappedX
+                                            liveVideoOffsetY = snappedY
+                                            liveVideoRotation = snappedRot
+                                            latestOnTransformMainVideo(activeVideoClip.id, snappedScale, snappedX, snappedY, snappedRot)
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                if (isTransforming) {
+                                    snapGuideX = false
+                                    snapGuideY = false
+                                }
+                                if (didRotate && activeRotateClipId == activeVideoClip.id) {
+                                    activeRotateClipId = null
+                                }
+                            }
                         }
                     }
                 } else {
@@ -752,23 +845,12 @@ fun EditorVideoPreview(
                             modifier = Modifier
                                 .size(vpWdp, vpHdp)
                                 .graphicsLayer {
-                                    var sX = liveVideoScale * animDelta.scaleMultiplier * fxEval.zoomMultiplier
-                                    var sY = liveVideoScale * animDelta.scaleMultiplier * fxEval.zoomMultiplier
-                                    var tX = (liveVideoOffsetX - 0.5f + animDelta.offsetXFraction + fxEval.shakeOffsetXFraction) * canvasWidthPx
-                                    val tY = (liveVideoOffsetY - 0.5f + animDelta.offsetYFraction + fxEval.shakeOffsetYFraction) * canvasHeightPx
-                                    var effectiveAlpha = liveVideoOpacity * animDelta.alphaMultiplier
-                                    when (transitionType) {
-                                        "fade" -> effectiveAlpha *= transitionProgress
-                                        "zoom" -> {
-                                            val s = 0.7f + (0.3f * transitionProgress)
-                                            sX *= s
-                                            sY *= s
-                                            effectiveAlpha *= transitionProgress
-                                        }
-                                        "slide_left" -> {
-                                            tX += (1f - transitionProgress) * canvasWidthPx * 0.6f
-                                        }
-                                    }
+                                    val evalTrans = TransitionEvaluator.evaluate(transitionType, transitionProgress)
+                                    var sX = liveVideoScale * animDelta.scaleMultiplier * fxEval.zoomMultiplier * evalTrans.scaleMultiplier
+                                    var sY = liveVideoScale * animDelta.scaleMultiplier * fxEval.zoomMultiplier * evalTrans.scaleMultiplier
+                                    var tX = (liveVideoOffsetX - 0.5f + animDelta.offsetXFraction + fxEval.shakeOffsetXFraction + evalTrans.offsetXFraction) * canvasWidthPx
+                                    val tY = (liveVideoOffsetY - 0.5f + animDelta.offsetYFraction + fxEval.shakeOffsetYFraction + evalTrans.offsetYFraction) * canvasHeightPx
+                                    var effectiveAlpha = liveVideoOpacity * animDelta.alphaMultiplier * evalTrans.clipAlphaMultiplier
                                     if (activeVideoClip.isMirrored) {
                                         sX *= -1f
                                     }
@@ -848,11 +930,15 @@ fun EditorVideoPreview(
                         )
                     }
 
-                    if (transitionType == "flash" && transitionProgress < 1f) {
+                    val evalTransOverlay = TransitionEvaluator.evaluate(transitionType, transitionProgress)
+                    if (evalTransOverlay.overlayAlpha > 0.01f && !evalTransOverlay.overlayColorHex.isNullOrBlank()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.White.copy(alpha = (1f - transitionProgress) * 0.85f))
+                                .background(
+                                    parseComposeColor(evalTransOverlay.overlayColorHex, Color.White)
+                                        .copy(alpha = evalTransOverlay.overlayAlpha.coerceIn(0f, 1f))
+                                )
                         )
                     }
 
@@ -927,9 +1013,64 @@ fun EditorVideoPreview(
                             )
                         }
                     }
+
+                    // Registra alças estilo CapCut para o vídeo principal quando selecionado
+                    if (activeVideoClip.id == selectedClipId && !isFullscreen && !isMaskEditing && !isCameraTrackingPointMode) {
+                        val videoTrackId = activeVideoEntry.first.id
+                        val videoId = activeVideoClip.id
+                        val videoCx = (liveVideoOffsetX + animDelta.offsetXFraction + fxEval.shakeOffsetXFraction) * canvasWidthPx
+                        val videoCy = (liveVideoOffsetY + animDelta.offsetYFraction + fxEval.shakeOffsetYFraction) * canvasHeightPx
+                        val videoBoxW = cropVpWidthPx * abs(liveVideoScale * animDelta.scaleMultiplier * fxEval.zoomMultiplier)
+                        val videoBoxH = cropVpHeightPx * abs(liveVideoScale * animDelta.scaleMultiplier * fxEval.zoomMultiplier)
+                        val videoTotalRot = liveVideoRotation + animDelta.rotationDeltaDegrees
+                        pendingHandlesDraw = {
+                            SelectionTransformHandles(
+                                clipId = videoId,
+                                centerX = videoCx,
+                                centerY = videoCy,
+                                boxWidthPx = videoBoxW,
+                                boxHeightPx = videoBoxH,
+                                rotationDegrees = videoTotalRot,
+                                canvasWidthPx = canvasWidthPx,
+                                canvasHeightPx = canvasHeightPx,
+                                canvasCoords = canvasCoords,
+                                isRotating = activeRotateClipId == videoId,
+                                isAngleSnapped = activeAngleSnapped,
+                                showAngleBadge = badgeClipId == videoId,
+                                drawSelectionBorder = true,
+                                borderCornerRadiusDp = 0.dp,
+                                deleteContentDescription = "Excluir vídeo",
+                                onDeleteClick = {
+                                    snapGuideX = false
+                                    snapGuideY = false
+                                    activeRotateClipId = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnDeleteClip(videoTrackId, videoId)
+                                },
+                                currentScaleProvider = { liveVideoScale },
+                                currentRotationProvider = { liveVideoRotation },
+                                onRotateScaleStart = {
+                                    activeRotateClipId = videoId
+                                    activeAngleSnapped = snapRotationAngle(liveVideoRotation).second
+                                },
+                                onRotateScaleUpdate = { startScale, startRotation, distRatio, deltaAngleDeg ->
+                                    val rawScale = (startScale * distRatio).coerceIn(0.25f, 3.0f)
+                                    val snappedScale = if (abs(rawScale - 1f) < 0.025f) 1f else rawScale
+                                    val (snappedRot, snapped) = snapRotationAngle(startRotation + deltaAngleDeg)
+                                    liveVideoScale = snappedScale
+                                    liveVideoRotation = snappedRot
+                                    activeAngleSnapped = snapped
+                                    latestOnTransformMainVideo(videoId, snappedScale, liveVideoOffsetX, liveVideoOffsetY, snappedRot)
+                                },
+                                onRotateScaleEnd = {
+                                    if (activeRotateClipId == videoId) activeRotateClipId = null
+                                }
+                            )
+                        }
+                    }
                 }
 
-                // 2. Camadas Picture-in-Picture (Overlay) com arraste + pinça + rotação + keyframes
+                // 2. Camadas Picture-in-Picture (Overlay) com arraste + pinça + rotação + alças estilo CapCut + keyframes
                 activeOverlays.forEach { (trackId, overlay) ->
                     val isSelected = overlay.id == selectedClipId
                     val evalOverlay = remember(overlay, livePosUs) {
@@ -969,6 +1110,10 @@ fun EditorVideoPreview(
                     val overlayAnim = remember(overlay.animation, localOverlayUs, overlay.durationUs) {
                         ClipAnimationEvaluator.evaluate(overlay.animation, localOverlayUs, overlay.durationUs)
                     }
+                    val isOverlayRotating = activeRotateClipId == overlay.id
+                    val overlayBorderColor = if (isOverlayRotating && activeAngleSnapped) Color(0xFF00D8F5) else Color.White
+                    val latestOverlaySelected by rememberUpdatedState(isSelected)
+                    val latestOnMoveOverlay by rememberUpdatedState(onMoveOverlayClip)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -990,7 +1135,7 @@ fun EditorVideoPreview(
                             }
                             .clip(RoundedCornerShape(6.dp))
                             .then(
-                                if (isSelected) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp))
+                                if (isSelected && !isFullscreen) Modifier.border(1.8.dp, overlayBorderColor, RoundedCornerShape(6.dp))
                                 else Modifier.border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
                             )
                             .applyClipMaskAndCutout(
@@ -999,28 +1144,79 @@ fun EditorVideoPreview(
                                 matteBitmap = overlayMatteBmp
                             )
                             .pointerInput(overlay.id, canvasWidthPx, canvasHeightPx) {
-                                detectTransformGestures { _, pan, zoom, rotationChange ->
-                                    val rawX = (dragOffsetX + pan.x / canvasWidthPx).coerceIn(0.05f, 0.95f)
-                                    val rawY = (dragOffsetY + pan.y / canvasHeightPx).coerceIn(0.05f, 0.95f)
-                                    val snappedX = if (abs(rawX - 0.5f) < 0.025f) 0.5f else rawX
-                                    val snappedY = if (abs(rawY - 0.5f) < 0.025f) 0.5f else rawY
-                                    snapGuideX = snappedX == 0.5f
-                                    snapGuideY = snappedY == 0.5f
-                                    dragOffsetX = snappedX
-                                    dragOffsetY = snappedY
-                                    if (abs(zoom - 1f) > 0.01f) {
-                                        liveScale = (liveScale * zoom).coerceIn(0.12f, 1.5f)
-                                    }
-                                    if (abs(rotationChange) > 0.15f) {
-                                        val rawRot = ((liveRotation + rotationChange + 180f).mod(360f) - 180f)
-                                        liveRotation = if (abs(rawRot) < 2.5f) 0f else rawRot
-                                    }
-                                    onMoveOverlayClip(trackId, overlay.id, snappedX, snappedY)
-                                    if (abs(zoom - 1f) > 0.01f) {
-                                        onResizeOverlayClip(trackId, overlay.id, liveScale)
-                                    }
-                                    if (abs(rotationChange) > 0.15f) {
-                                        onRotateOverlayClip(trackId, overlay.id, liveRotation)
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    var totalPan = Offset.Zero
+                                    var isTransforming = false
+                                    var didRotate = false
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val pressedCount = event.changes.count { it.pressed }
+                                            if (pressedCount == 0) break
+
+                                            val pan = event.calculatePan()
+                                            val zoom = event.calculateZoom()
+                                            val rotationChange = event.calculateRotation()
+                                            totalPan += pan
+                                            if (!isTransforming) {
+                                                val movedPastSlop = totalPan.getDistance() > touchSlop
+                                                val multiTouch = pressedCount >= 2 && (abs(zoom - 1f) > 0.01f || abs(rotationChange) > 0.5f)
+                                                if (movedPastSlop || multiTouch) {
+                                                    isTransforming = true
+                                                    if (!latestOverlaySelected) {
+                                                        latestOnSelectClipGlobal(trackId, overlay.id)
+                                                    }
+                                                }
+                                            }
+                                            if (isTransforming) {
+                                                event.changes.forEach { it.consume() }
+                                                val curRad = Math.toRadians(liveRotation.toDouble())
+                                                val mirrorSign = if (overlay.isMirrored) -1f else 1f
+                                                val localPanX = pan.x * mirrorSign
+                                                val c = kotlin.math.cos(curRad).toFloat()
+                                                val s = kotlin.math.sin(curRad).toFloat()
+                                                val canvasPanX = localPanX * c - pan.y * s
+                                                val canvasPanY = localPanX * s + pan.y * c
+
+                                                val rawX = (dragOffsetX + canvasPanX / canvasWidthPx).coerceIn(0.05f, 0.95f)
+                                                val rawY = (dragOffsetY + canvasPanY / canvasHeightPx).coerceIn(0.05f, 0.95f)
+                                                val snappedX = if (abs(rawX - 0.5f) < 0.025f) 0.5f else rawX
+                                                val snappedY = if (abs(rawY - 0.5f) < 0.025f) 0.5f else rawY
+                                                snapGuideX = snappedX == 0.5f
+                                                snapGuideY = snappedY == 0.5f
+                                                dragOffsetX = snappedX
+                                                dragOffsetY = snappedY
+
+                                                var changedScaleOrRot = false
+                                                if (abs(zoom - 1f) > 0.005f) {
+                                                    liveScale = (liveScale * zoom).coerceIn(0.12f, 1.5f)
+                                                    changedScaleOrRot = true
+                                                }
+                                                if (abs(rotationChange) > 0.15f) {
+                                                    val (snappedRot, snapped) = snapRotationAngle(liveRotation + rotationChange)
+                                                    liveRotation = snappedRot
+                                                    activeAngleSnapped = snapped
+                                                    activeRotateClipId = overlay.id
+                                                    didRotate = true
+                                                    changedScaleOrRot = true
+                                                }
+                                                if (changedScaleOrRot) {
+                                                    latestOnTransformOverlayClip(trackId, overlay.id, snappedX, snappedY, liveScale, liveRotation)
+                                                } else {
+                                                    latestOnMoveOverlay(trackId, overlay.id, snappedX, snappedY)
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        if (isTransforming) {
+                                            snapGuideX = false
+                                            snapGuideY = false
+                                        }
+                                        if (didRotate && activeRotateClipId == overlay.id) {
+                                            activeRotateClipId = null
+                                        }
                                     }
                                 }
                             }
@@ -1029,7 +1225,7 @@ fun EditorVideoPreview(
                                     onTap = {
                                         snapGuideX = false
                                         snapGuideY = false
-                                        onSelectClip(trackId, overlay.id)
+                                        latestOnSelectClipGlobal(trackId, overlay.id)
                                     }
                                 )
                             }
@@ -1061,9 +1257,62 @@ fun EditorVideoPreview(
                             )
                         }
                     }
+
+                    if (isSelected && !isFullscreen && !isMaskEditing) {
+                        val ovCx = (dragOffsetX + overlayAnim.offsetXFraction) * canvasWidthPx
+                        val ovCy = (dragOffsetY + overlayAnim.offsetYFraction) * canvasHeightPx
+                        val ovBoxW = boxW * overlayAnim.scaleMultiplier
+                        val ovBoxH = boxH * overlayAnim.scaleMultiplier
+                        val ovRot = liveRotation + overlayAnim.rotationDeltaDegrees
+                        pendingHandlesDraw = {
+                            SelectionTransformHandles(
+                                clipId = overlay.id,
+                                centerX = ovCx,
+                                centerY = ovCy,
+                                boxWidthPx = ovBoxW,
+                                boxHeightPx = ovBoxH,
+                                rotationDegrees = ovRot,
+                                canvasWidthPx = canvasWidthPx,
+                                canvasHeightPx = canvasHeightPx,
+                                canvasCoords = canvasCoords,
+                                isRotating = activeRotateClipId == overlay.id,
+                                isAngleSnapped = activeAngleSnapped,
+                                showAngleBadge = badgeClipId == overlay.id,
+                                drawSelectionBorder = false,
+                                deleteContentDescription = "Excluir camada",
+                                onDeleteClick = {
+                                    snapGuideX = false
+                                    snapGuideY = false
+                                    activeRotateClipId = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnDeleteClip(trackId, overlay.id)
+                                },
+                                currentScaleProvider = { liveScale },
+                                currentRotationProvider = { liveRotation },
+                                onRotateScaleStart = {
+                                    activeRotateClipId = overlay.id
+                                    activeAngleSnapped = snapRotationAngle(liveRotation).second
+                                },
+                                onRotateScaleUpdate = { startScale, startRotation, distRatio, deltaAngleDeg ->
+                                    val nextScale = (startScale * distRatio).coerceIn(0.12f, 1.5f)
+                                    val (snappedRot, snapped) = snapRotationAngle(startRotation + deltaAngleDeg)
+                                    liveScale = nextScale
+                                    liveRotation = snappedRot
+                                    activeAngleSnapped = snapped
+                                    latestOnTransformOverlayClip(trackId, overlay.id, dragOffsetX, dragOffsetY, nextScale, snappedRot)
+                                },
+                                onRotateScaleEnd = {
+                                    if (activeRotateClipId == overlay.id) activeRotateClipId = null
+                                }
+                            )
+                        }
+                    }
                 }
 
-                // 3. Camadas de Texto com arraste + pinça + rotação + keyframes + duplo toque para editar
+                // Fator de escala WYSIWYG proporcional ao canvas (mesma referência de 360px usada na exportação)
+                val previewScaleFactor = (minOf(canvasWidthPx, canvasHeightPx) / 360f).coerceAtLeast(0.15f)
+
+                // 3. Camadas de Texto estilo CapCut (arraste + pinça + rotação + alças reutilizáveis)
                 activeTexts.forEach { (trackId, textOverlay) ->
                     val isSelected = textOverlay.id == selectedClipId
                     val animElapsed = (livePosUs - textOverlay.startPositionUs).coerceAtLeast(0L)
@@ -1077,68 +1326,133 @@ fun EditorVideoPreview(
                     var liveScale by remember(textOverlay.id, evalText.scale) { mutableFloatStateOf(evalText.scale) }
                     var liveRotation by remember(textOverlay.id, evalText.rotation) { mutableFloatStateOf(evalText.rotation) }
                     var liveFontSize by remember(textOverlay.id, textOverlay.fontSize) { mutableFloatStateOf(textOverlay.fontSize) }
+                    var textBoxSize by remember(textOverlay.id) { mutableStateOf(IntSize.Zero) }
+
+                    val latestIsSelected by rememberUpdatedState(isSelected)
+                    val latestOnMoveTextOverlay by rememberUpdatedState(onMoveTextOverlay)
+                    val latestOnTransformTextOverlay by rememberUpdatedState(onTransformTextOverlay)
+                    val latestOnOpenTextEditor by rememberUpdatedState(onOpenTextEditor)
+
+                    val isTextRotating = activeRotateClipId == textOverlay.id
+                    val zoomAnimMult = if (textOverlay.animation == "zoom") (0.5f + 0.5f * animProgress) else 1f
+                    val effScale = (liveScale * zoomAnimMult).coerceAtLeast(0.1f)
+                    val effAlpha = (if (textOverlay.animation == "fade") animProgress else 1f) * evalText.opacity.coerceIn(0f, 1f)
+                    val slideOffsetY = if (textOverlay.animation == "slide") (1f - animProgress) * 40f * previewScaleFactor else 0f
+
+                    val scaledTextFontSizeSp = with(density) {
+                        (liveFontSize.coerceIn(10f, 48f) * effScale * previewScaleFactor).toSp()
+                    }
+                    val textMaxWidthDp = with(density) { (canvasWidthPx * 0.85f).toDp() }
+                    val textPadXDp = with(density) { (14f * previewScaleFactor).coerceAtLeast(3f).toDp() }
+                    val textPadYDp = with(density) { (8f * previewScaleFactor).coerceAtLeast(2f).toDp() }
+                    val textCornerDp = with(density) { (10f * previewScaleFactor).coerceAtLeast(3f).toDp() }
+                    val textBorderDp = (1.5f * previewScaleFactor).coerceIn(1f, 2f).dp
+                    val selectionBorderColor = if (isTextRotating && activeAngleSnapped) Color(0xFF00D8F5) else Color.White
 
                     val textColor = parseComposeColor(textOverlay.color, Color.White)
                     val bgColor = textOverlay.backgroundColor?.let { parseComposeColor(it, Color.Transparent) } ?: Color.Transparent
 
+                    val cx = posX * canvasWidthPx
+                    val cy = posY * canvasHeightPx + slideOffsetY
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
+                            .onSizeChanged { textBoxSize = it }
                             .offset {
                                 IntOffset(
-                                    x = ((posX * canvasWidthPx) - 60f).roundToInt(),
-                                    y = ((posY * canvasHeightPx) - 24f).roundToInt()
+                                    x = (cx - textBoxSize.width / 2f).roundToInt(),
+                                    y = (cy - textBoxSize.height / 2f).roundToInt()
                                 )
                             }
+                            .widthIn(max = textMaxWidthDp)
                             .graphicsLayer {
-                                var effScale = liveScale
-                                var effAlpha = evalText.opacity.coerceIn(0f, 1f)
-                                when (textOverlay.animation) {
-                                    "fade" -> effAlpha *= animProgress
-                                    "zoom" -> {
-                                        effScale *= (0.5f + 0.5f * animProgress)
-                                    }
-                                    "slide" -> translationY = (1f - animProgress) * 40f
-                                }
                                 alpha = effAlpha.coerceIn(0f, 1f)
-                                scaleX = effScale
-                                scaleY = effScale
                                 rotationZ = liveRotation
                             }
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(textCornerDp))
                             .background(bgColor)
                             .then(
-                                if (isSelected) Modifier.border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
-                                else Modifier
+                                if (isSelected && !isFullscreen) {
+                                    Modifier.border(textBorderDp, selectionBorderColor, RoundedCornerShape(textCornerDp))
+                                } else {
+                                    Modifier
+                                }
                             )
-                            .pointerInput(textOverlay.id, canvasWidthPx, canvasHeightPx, textOverlay.keyframes.isNotEmpty()) {
-                                detectTransformGestures { _, pan, zoom, rotationChange ->
-                                    val rawX = (posX + pan.x / canvasWidthPx).coerceIn(0.05f, 0.95f)
-                                    val rawY = (posY + pan.y / canvasHeightPx).coerceIn(0.05f, 0.95f)
-                                    val snappedX = if (abs(rawX - 0.5f) < 0.025f) 0.5f else rawX
-                                    val snappedY = if (abs(rawY - 0.5f) < 0.025f) 0.5f else rawY
-                                    snapGuideX = snappedX == 0.5f
-                                    snapGuideY = snappedY == 0.5f
-                                    posX = snappedX
-                                    posY = snappedY
-                                    if (abs(rotationChange) > 0.15f) {
-                                        val rawRot = ((liveRotation + rotationChange + 180f).mod(360f) - 180f)
-                                        liveRotation = if (abs(rawRot) < 2.5f) 0f else rawRot
-                                    }
-                                    if (textOverlay.keyframes.isNotEmpty()) {
-                                        if (abs(zoom - 1f) > 0.01f) {
-                                            liveScale = (liveScale * zoom).coerceIn(0.25f, 3.0f)
+                            .pointerInput(textOverlay.id, canvasWidthPx, canvasHeightPx) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    var totalPan = Offset.Zero
+                                    var isTransforming = false
+                                    var didRotate = false
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val pressedCount = event.changes.count { it.pressed }
+                                            if (pressedCount == 0) break
+
+                                            val pan = event.calculatePan()
+                                            val zoom = event.calculateZoom()
+                                            val rotationChange = event.calculateRotation()
+
+                                            totalPan += pan
+                                            if (!isTransforming) {
+                                                val movedPastSlop = totalPan.getDistance() > touchSlop
+                                                val multiTouch = pressedCount >= 2 && (abs(zoom - 1f) > 0.01f || abs(rotationChange) > 0.5f)
+                                                if (movedPastSlop || multiTouch) {
+                                                    isTransforming = true
+                                                    if (!latestIsSelected) {
+                                                        latestOnSelectClipGlobal(trackId, textOverlay.id)
+                                                    }
+                                                }
+                                            }
+
+                                            if (isTransforming) {
+                                                event.changes.forEach { it.consume() }
+                                                val curRad = Math.toRadians(liveRotation.toDouble())
+                                                val c = kotlin.math.cos(curRad).toFloat()
+                                                val s = kotlin.math.sin(curRad).toFloat()
+                                                val canvasPanX = pan.x * c - pan.y * s
+                                                val canvasPanY = pan.x * s + pan.y * c
+
+                                                val rawX = (posX + canvasPanX / canvasWidthPx).coerceIn(0.05f, 0.95f)
+                                                val rawY = (posY + canvasPanY / canvasHeightPx).coerceIn(0.05f, 0.95f)
+                                                val snappedX = if (abs(rawX - 0.5f) < 0.025f) 0.5f else rawX
+                                                val snappedY = if (abs(rawY - 0.5f) < 0.025f) 0.5f else rawY
+                                                snapGuideX = snappedX == 0.5f
+                                                snapGuideY = snappedY == 0.5f
+                                                posX = snappedX
+                                                posY = snappedY
+
+                                                var changedScaleOrRot = false
+                                                if (abs(zoom - 1f) > 0.005f) {
+                                                    liveScale = (liveScale * zoom).coerceIn(0.25f, 3.0f)
+                                                    changedScaleOrRot = true
+                                                }
+                                                if (abs(rotationChange) > 0.15f) {
+                                                    val (snappedRot, snapped) = snapRotationAngle(liveRotation + rotationChange)
+                                                    liveRotation = snappedRot
+                                                    activeAngleSnapped = snapped
+                                                    activeRotateClipId = textOverlay.id
+                                                    didRotate = true
+                                                    changedScaleOrRot = true
+                                                }
+
+                                                if (changedScaleOrRot) {
+                                                    latestOnTransformTextOverlay(trackId, textOverlay.id, snappedX, snappedY, liveScale, liveRotation)
+                                                } else {
+                                                    latestOnMoveTextOverlay(trackId, textOverlay.id, snappedX, snappedY)
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        if (isTransforming) {
+                                            snapGuideX = false
+                                            snapGuideY = false
                                         }
-                                        onTransformTextOverlay(trackId, textOverlay.id, snappedX, snappedY, liveScale, liveRotation)
-                                    } else {
-                                        if (abs(rotationChange) > 0.15f) {
-                                            onTransformTextOverlay(trackId, textOverlay.id, snappedX, snappedY, liveScale, liveRotation)
-                                        } else {
-                                            onMoveTextOverlay(trackId, textOverlay.id, snappedX, snappedY)
-                                        }
-                                        if (abs(zoom - 1f) > 0.01f) {
-                                            liveFontSize = (liveFontSize * zoom).coerceIn(12f, 48f)
-                                            onResizeTextOverlay(trackId, textOverlay.id, liveFontSize)
+                                        if (didRotate && activeRotateClipId == textOverlay.id) {
+                                            activeRotateClipId = null
                                         }
                                     }
                                 }
@@ -1148,33 +1462,91 @@ fun EditorVideoPreview(
                                     onTap = {
                                         snapGuideX = false
                                         snapGuideY = false
-                                        if (isSelected) {
-                                            onOpenTextEditor(trackId, textOverlay.id)
+                                        if (latestIsSelected) {
+                                            latestOnOpenTextEditor(trackId, textOverlay.id)
                                         } else {
-                                            onSelectClip(trackId, textOverlay.id)
+                                            latestOnSelectClipGlobal(trackId, textOverlay.id)
                                         }
                                     },
                                     onDoubleTap = {
-                                        onSelectClip(trackId, textOverlay.id)
-                                        onOpenTextEditor(trackId, textOverlay.id)
+                                        snapGuideX = false
+                                        snapGuideY = false
+                                        latestOnSelectClipGlobal(trackId, textOverlay.id)
+                                        latestOnOpenTextEditor(trackId, textOverlay.id)
                                     }
                                 )
                             }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = textPadXDp, vertical = textPadYDp)
                     ) {
+                        val cloudTextShadow = remember(textOverlay.shadowColor, textOverlay.strokeColor) {
+                            val glowHex = textOverlay.shadowColor ?: textOverlay.strokeColor
+                            glowHex?.let {
+                                androidx.compose.ui.graphics.Shadow(
+                                    color = parseComposeColor(it, Color.Black),
+                                    offset = Offset(0f, 0f),
+                                    blurRadius = if (textOverlay.shadowColor != null) 14f else 4f
+                                )
+                            }
+                        }
                         Text(
                             text = textOverlay.content,
                             color = textColor,
-                            fontSize = liveFontSize.coerceIn(10f, 48f).sp,
+                            fontSize = scaledTextFontSizeSp,
+                            lineHeight = scaledTextFontSizeSp * 1.18f,
                             fontFamily = parseComposeFontFamily(textOverlay.fontFamily),
                             fontWeight = if (textOverlay.fontFamily == "bold") FontWeight.ExtraBold else FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            style = if (cloudTextShadow != null) TextStyle(shadow = cloudTextShadow) else TextStyle.Default
                         )
+                    }
+
+                    if (isSelected && !isFullscreen && textBoxSize != IntSize.Zero) {
+                        pendingHandlesDraw = {
+                            SelectionTransformHandles(
+                                clipId = textOverlay.id,
+                                centerX = cx,
+                                centerY = cy,
+                                boxWidthPx = textBoxSize.width.toFloat(),
+                                boxHeightPx = textBoxSize.height.toFloat(),
+                                rotationDegrees = liveRotation,
+                                canvasWidthPx = canvasWidthPx,
+                                canvasHeightPx = canvasHeightPx,
+                                canvasCoords = canvasCoords,
+                                isRotating = activeRotateClipId == textOverlay.id,
+                                isAngleSnapped = activeAngleSnapped,
+                                showAngleBadge = badgeClipId == textOverlay.id,
+                                drawSelectionBorder = false,
+                                deleteContentDescription = "Excluir texto",
+                                onDeleteClick = {
+                                    snapGuideX = false
+                                    snapGuideY = false
+                                    activeRotateClipId = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnDeleteTextOverlay(trackId, textOverlay.id)
+                                },
+                                currentScaleProvider = { liveScale },
+                                currentRotationProvider = { liveRotation },
+                                onRotateScaleStart = {
+                                    activeRotateClipId = textOverlay.id
+                                    activeAngleSnapped = snapRotationAngle(liveRotation).second
+                                },
+                                onRotateScaleUpdate = { startScale, startRotation, distRatio, deltaAngleDeg ->
+                                    val nextScale = (startScale * distRatio).coerceIn(0.25f, 3.0f)
+                                    val (snappedRot, snapped) = snapRotationAngle(startRotation + deltaAngleDeg)
+                                    liveScale = nextScale
+                                    liveRotation = snappedRot
+                                    activeAngleSnapped = snapped
+                                    latestOnTransformTextOverlay(trackId, textOverlay.id, posX, posY, nextScale, snappedRot)
+                                },
+                                onRotateScaleEnd = {
+                                    if (activeRotateClipId == textOverlay.id) activeRotateClipId = null
+                                }
+                            )
+                        }
                     }
                 }
 
-                // 4. Legendas estilo CapCut (escala WYSIWYG proporcional ao canvas + pinça para tamanho + arraste vertical)
-                val previewScaleFactor = (minOf(canvasWidthPx, canvasHeightPx) / 360f).coerceAtLeast(0.15f)
+                // 4. Legendas estilo CapCut (escala WYSIWYG + arraste vertical + pinça + rotação + alças estilo CapCut)
                 activeSubtitles.forEach { (trackId, subtitle) ->
                     val isSelected = subtitle.id == selectedClipId
                     val elapsedUs = (livePosUs - subtitle.startPositionUs).coerceAtLeast(0L)
@@ -1191,22 +1563,32 @@ fun EditorVideoPreview(
                     var liveSubPosY by remember(subtitle.id) {
                         mutableFloatStateOf(subtitle.positionY.coerceIn(0.08f, 0.94f))
                     }
+                    var liveSubRotation by remember(subtitle.id) {
+                        mutableFloatStateOf(subtitle.rotation.coerceIn(-180f, 180f))
+                    }
+                    var subBoxSize by remember(subtitle.id) { mutableStateOf(IntSize.Zero) }
                     LaunchedEffect(subtitle.fontSize) {
                         liveSubFontSize = subtitle.fontSize.coerceIn(6f, 56f)
                     }
                     LaunchedEffect(subtitle.positionY) {
                         liveSubPosY = subtitle.positionY.coerceIn(0.08f, 0.94f)
                     }
+                    LaunchedEffect(subtitle.rotation) {
+                        liveSubRotation = subtitle.rotation.coerceIn(-180f, 180f)
+                    }
 
+                    val latestIsSubSelected by rememberUpdatedState(isSelected)
                     val latestOnTransformSubtitle by rememberUpdatedState(onTransformSubtitle)
-                    val latestOnSelectClip by rememberUpdatedState(onSelectClip)
                     val latestOnOpenSubtitleEditor by rememberUpdatedState(onOpenSubtitleEditor)
 
+                    val isSubRotating = activeRotateClipId == subtitle.id
+                    val subBorderColor = if (isSubRotating && activeAngleSnapped) Color(0xFF00D8F5) else Color.White
+
                     val scaledFontSizeSp = with(density) {
-                        (liveSubFontSize.coerceIn(6f, 56f) * previewScaleFactor).toSp()
+                        (liveSubFontSize.coerceIn(6f, 56f) * subScale * previewScaleFactor).toSp()
                     }
                     val scaledPopFontSizeSp = with(density) {
-                        (liveSubFontSize.coerceIn(6f, 56f) * 1.16f * previewScaleFactor).toSp()
+                        (liveSubFontSize.coerceIn(6f, 56f) * 1.16f * subScale * previewScaleFactor).toSp()
                     }
                     val maxSubWidthDp = with(density) { (canvasWidthPx * 0.88f).toDp() }
                     val padXDp = with(density) { (14f * previewScaleFactor).coerceAtLeast(4f).toDp() }
@@ -1262,40 +1644,98 @@ fun EditorVideoPreview(
                         }
                     }
 
-                    val verticalBias = (liveSubPosY * 2f - 1f).coerceIn(-0.88f, 0.88f)
+                    val subCx = canvasWidthPx / 2f
+                    val subCy = liveSubPosY * canvasHeightPx
                     Box(
                         modifier = Modifier
-                            .align(androidx.compose.ui.BiasAlignment(0f, verticalBias))
+                            .align(Alignment.TopStart)
+                            .onSizeChanged { subBoxSize = it }
+                            .offset {
+                                IntOffset(
+                                    x = (subCx - subBoxSize.width / 2f).roundToInt(),
+                                    y = (subCy - subBoxSize.height / 2f).roundToInt()
+                                )
+                            }
                             .widthIn(max = maxSubWidthDp)
                             .graphicsLayer {
                                 alpha = subAlpha
-                                scaleX = subScale
-                                scaleY = subScale
+                                rotationZ = liveSubRotation
                             }
                             .clip(RoundedCornerShape(cornerDp))
                             .background(bgColor)
                             .then(
-                                if (isSelected) Modifier.border(1.5.dp, Color(0xFF00D8F5), RoundedCornerShape(cornerDp))
+                                if (isSelected && !isFullscreen) Modifier.border(1.5.dp, subBorderColor, RoundedCornerShape(cornerDp))
                                 else Modifier
                             )
                             .pointerInput(subtitle.id, canvasWidthPx, canvasHeightPx) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    var changedSize: Float? = null
-                                    var changedPosY: Float? = null
-                                    if (abs(pan.y) > 0.4f) {
-                                        val rawY = (liveSubPosY + pan.y / canvasHeightPx).coerceIn(0.08f, 0.94f)
-                                        val snappedY = if (abs(rawY - 0.5f) < 0.02f) 0.5f else rawY
-                                        snapGuideY = snappedY == 0.5f
-                                        liveSubPosY = snappedY
-                                        changedPosY = snappedY
-                                    }
-                                    if (abs(zoom - 1f) > 0.008f) {
-                                        val nextSize = (liveSubFontSize * zoom).coerceIn(6f, 56f)
-                                        liveSubFontSize = nextSize
-                                        changedSize = nextSize
-                                    }
-                                    if (changedSize != null || changedPosY != null) {
-                                        latestOnTransformSubtitle(trackId, subtitle.id, changedSize, changedPosY)
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    var totalPan = Offset.Zero
+                                    var isTransforming = false
+                                    var didRotate = false
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val pressedCount = event.changes.count { it.pressed }
+                                            if (pressedCount == 0) break
+
+                                            val pan = event.calculatePan()
+                                            val zoom = event.calculateZoom()
+                                            val rotationChange = event.calculateRotation()
+                                            totalPan += pan
+                                            if (!isTransforming) {
+                                                val movedPastSlop = totalPan.getDistance() > touchSlop
+                                                val multiTouch = pressedCount >= 2 && (abs(zoom - 1f) > 0.008f || abs(rotationChange) > 0.4f)
+                                                if (movedPastSlop || multiTouch) {
+                                                    isTransforming = true
+                                                    if (!latestIsSubSelected) {
+                                                        latestOnSelectClipGlobal(trackId, subtitle.id)
+                                                    }
+                                                }
+                                            }
+                                            if (isTransforming) {
+                                                event.changes.forEach { it.consume() }
+                                                val curRad = Math.toRadians(liveSubRotation.toDouble())
+                                                val c = kotlin.math.cos(curRad).toFloat()
+                                                val s = kotlin.math.sin(curRad).toFloat()
+                                                val canvasPanY = pan.x * s + pan.y * c
+
+                                                var changedSize: Float? = null
+                                                var changedPosY: Float? = null
+                                                var changedRot: Float? = null
+                                                if (abs(canvasPanY) > 0.4f) {
+                                                    val rawY = (liveSubPosY + canvasPanY / canvasHeightPx).coerceIn(0.08f, 0.94f)
+                                                    val snappedY = if (abs(rawY - 0.5f) < 0.02f) 0.5f else rawY
+                                                    snapGuideY = snappedY == 0.5f
+                                                    liveSubPosY = snappedY
+                                                    changedPosY = snappedY
+                                                }
+                                                if (abs(zoom - 1f) > 0.005f) {
+                                                    val nextSize = (liveSubFontSize * zoom).coerceIn(6f, 56f)
+                                                    liveSubFontSize = nextSize
+                                                    changedSize = nextSize
+                                                }
+                                                if (abs(rotationChange) > 0.15f) {
+                                                    val (snappedRot, snapped) = snapRotationAngle(liveSubRotation + rotationChange)
+                                                    liveSubRotation = snappedRot
+                                                    activeAngleSnapped = snapped
+                                                    activeRotateClipId = subtitle.id
+                                                    didRotate = true
+                                                    changedRot = snappedRot
+                                                }
+                                                if (changedSize != null || changedPosY != null || changedRot != null) {
+                                                    latestOnTransformSubtitle(trackId, subtitle.id, changedSize, changedPosY, changedRot)
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        if (isTransforming) {
+                                            snapGuideY = false
+                                        }
+                                        if (didRotate && activeRotateClipId == subtitle.id) {
+                                            activeRotateClipId = null
+                                        }
                                     }
                                 }
                             }
@@ -1303,11 +1743,15 @@ fun EditorVideoPreview(
                                 detectTapGestures(
                                     onTap = {
                                         snapGuideY = false
-                                        latestOnSelectClip(trackId, subtitle.id)
+                                        if (latestIsSubSelected) {
+                                            latestOnOpenSubtitleEditor(trackId, subtitle.id)
+                                        } else {
+                                            latestOnSelectClipGlobal(trackId, subtitle.id)
+                                        }
                                     },
                                     onDoubleTap = {
                                         snapGuideY = false
-                                        latestOnSelectClip(trackId, subtitle.id)
+                                        latestOnSelectClipGlobal(trackId, subtitle.id)
                                         latestOnOpenSubtitleEditor(trackId, subtitle.id)
                                     }
                                 )
@@ -1319,7 +1763,7 @@ fun EditorVideoPreview(
                             color = baseColor,
                             fontSize = scaledFontSizeSp,
                             lineHeight = with(density) {
-                                (liveSubFontSize.coerceIn(6f, 56f) * 1.24f * previewScaleFactor).toSp()
+                                (liveSubFontSize.coerceIn(6f, 56f) * 1.24f * subScale * previewScaleFactor).toSp()
                             },
                             fontFamily = parseComposeFontFamily(subtitle.fontFamily),
                             fontWeight = if (subtitle.fontFamily == "bold") FontWeight.ExtraBold else FontWeight.SemiBold,
@@ -1327,7 +1771,55 @@ fun EditorVideoPreview(
                             style = TextStyle(shadow = strokeShadow)
                         )
                     }
+
+                    if (isSelected && !isFullscreen && subBoxSize != IntSize.Zero) {
+                        pendingHandlesDraw = {
+                            SelectionTransformHandles(
+                                clipId = subtitle.id,
+                                centerX = subCx,
+                                centerY = subCy,
+                                boxWidthPx = subBoxSize.width.toFloat(),
+                                boxHeightPx = subBoxSize.height.toFloat(),
+                                rotationDegrees = liveSubRotation,
+                                canvasWidthPx = canvasWidthPx,
+                                canvasHeightPx = canvasHeightPx,
+                                canvasCoords = canvasCoords,
+                                isRotating = activeRotateClipId == subtitle.id,
+                                isAngleSnapped = activeAngleSnapped,
+                                showAngleBadge = badgeClipId == subtitle.id,
+                                drawSelectionBorder = false,
+                                deleteContentDescription = "Excluir legenda",
+                                onDeleteClick = {
+                                    snapGuideX = false
+                                    snapGuideY = false
+                                    activeRotateClipId = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnDeleteClip(trackId, subtitle.id)
+                                },
+                                currentScaleProvider = { liveSubFontSize },
+                                currentRotationProvider = { liveSubRotation },
+                                onRotateScaleStart = {
+                                    activeRotateClipId = subtitle.id
+                                    activeAngleSnapped = snapRotationAngle(liveSubRotation).second
+                                },
+                                onRotateScaleUpdate = { startFontSize, startRotation, distRatio, deltaAngleDeg ->
+                                    val nextFontSize = (startFontSize * distRatio).coerceIn(6f, 56f)
+                                    val (snappedRot, snapped) = snapRotationAngle(startRotation + deltaAngleDeg)
+                                    liveSubFontSize = nextFontSize
+                                    liveSubRotation = snappedRot
+                                    activeAngleSnapped = snapped
+                                    latestOnTransformSubtitle(trackId, subtitle.id, nextFontSize, null, snappedRot)
+                                },
+                                onRotateScaleEnd = {
+                                    if (activeRotateClipId == subtitle.id) activeRotateClipId = null
+                                }
+                            )
+                        }
+                    }
                 }
+
+                // 4.5. Alças flutuantes estilo CapCut sempre por cima de todas as camadas (vídeo, camada, texto e legenda)
+                pendingHandlesDraw?.invoke()
 
                 // 5. Linhas guia de alinhamento central (estilo CapCut)
                 if (snapGuideX || snapGuideY) {
@@ -1646,11 +2138,13 @@ fun EditorPlayControlBar(
     onToggleSafeZones: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val morphicEnabled = LocalMorphicEnabled.current
+    val haptics = LocalMorphicHaptics.current
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
-            .background(Color(0xFF0B0C10))
+            .background(if (morphicEnabled) Morphic.palette.surfaceLow else Color(0xFF0B0C10))
     ) {
         Box(
             modifier = Modifier
@@ -1671,11 +2165,17 @@ fun EditorPlayControlBar(
 
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF14161D),
-                    border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFF232634)),
+                    color = if (morphicEnabled) Morphic.palette.surface else Color(0xFF14161D),
+                    border = androidx.compose.foundation.BorderStroke(
+                        0.8.dp,
+                        if (morphicEnabled) Morphic.palette.outline else Color(0xFF232634)
+                    ),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenAspectRatio)
+                        .clickable {
+                            if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                            onOpenAspectRatio()
+                        }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1700,7 +2200,10 @@ fun EditorPlayControlBar(
 
             // Centro: Play / Pause Central
             IconButton(
-                onClick = onTogglePlayPause,
+                onClick = {
+                    if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                    onTogglePlayPause()
+                },
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(38.dp)
@@ -1726,12 +2229,18 @@ fun EditorPlayControlBar(
                     fallbackIsOnKeyframe = isOnKeyframe,
                     fallbackHasMultiple = hasMultipleKeyframes,
                     isKeyframePanelOpen = isKeyframePanelOpen,
-                    onToggleKeyframe = onToggleKeyframe,
+                    onToggleKeyframe = {
+                        if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                        onToggleKeyframe()
+                    },
                     onOpenKeyframeGraph = onOpenKeyframeGraph
                 )
 
                 IconButton(
-                    onClick = onToggleSafeZones,
+                    onClick = {
+                        if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                        onToggleSafeZones()
+                    },
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
@@ -1743,7 +2252,10 @@ fun EditorPlayControlBar(
                 }
 
                 IconButton(
-                    onClick = onToggleFullscreen,
+                    onClick = {
+                        if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                        onToggleFullscreen()
+                    },
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -1761,7 +2273,7 @@ fun EditorPlayControlBar(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(0.8.dp)
-                .background(Color(0xFF1A1C24))
+                .background(if (morphicEnabled) Morphic.palette.outline else Color(0xFF1A1C24))
         )
     }
 }
@@ -2012,4 +2524,305 @@ private const val CHROMA_KEY_AGSL = """
         return half4(c.rgb * alpha, c.a * alpha);
     }
 """
+
+private fun snapRotationAngle(rawDegrees: Float, thresholdDeg: Float = 3.5f): Pair<Float, Boolean> {
+    val normalized = ((rawDegrees + 180f).mod(360f) - 180f)
+    val cardinalAngles = floatArrayOf(0f, 90f, -90f, 180f, -180f)
+    for (target in cardinalAngles) {
+        if (abs(normalized - target) <= thresholdDeg) {
+            return (if (target == -180f) 180f else target) to true
+        }
+    }
+    return normalized to false
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.SelectionTransformHandles(
+    clipId: String,
+    centerX: Float,
+    centerY: Float,
+    boxWidthPx: Float,
+    boxHeightPx: Float,
+    rotationDegrees: Float,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    canvasCoords: LayoutCoordinates?,
+    isRotating: Boolean,
+    isAngleSnapped: Boolean,
+    showAngleBadge: Boolean,
+    drawSelectionBorder: Boolean,
+    borderCornerRadiusDp: androidx.compose.ui.unit.Dp = 6.dp,
+    deleteContentDescription: String,
+    onDeleteClick: () -> Unit,
+    currentScaleProvider: () -> Float,
+    currentRotationProvider: () -> Float,
+    onRotateScaleStart: () -> Unit,
+    onRotateScaleUpdate: (startScale: Float, startRotation: Float, distRatio: Float, deltaAngleDeg: Float) -> Unit,
+    onRotateScaleEnd: () -> Unit
+) {
+    val density = LocalDensity.current
+    var rotateHandleCoords by remember(clipId) { mutableStateOf<LayoutCoordinates?>(null) }
+
+    val latestCanvasCoords by rememberUpdatedState(canvasCoords)
+    val latestCenterX by rememberUpdatedState(centerX)
+    val latestCenterY by rememberUpdatedState(centerY)
+    val latestOnDelete by rememberUpdatedState(onDeleteClick)
+    val latestScaleProvider by rememberUpdatedState(currentScaleProvider)
+    val latestRotationProvider by rememberUpdatedState(currentRotationProvider)
+    val latestOnStart by rememberUpdatedState(onRotateScaleStart)
+    val latestOnUpdate by rememberUpdatedState(onRotateScaleUpdate)
+    val latestOnEnd by rememberUpdatedState(onRotateScaleEnd)
+
+    val hw = (boxWidthPx / 2f).coerceAtLeast(1f)
+    val hh = (boxHeightPx / 2f).coerceAtLeast(1f)
+    val rotRad = Math.toRadians(rotationDegrees.toDouble())
+    val cosR = kotlin.math.cos(rotRad).toFloat()
+    val sinR = kotlin.math.sin(rotRad).toFloat()
+    fun rotatedCorner(lx: Float, ly: Float): Offset = Offset(
+        x = centerX + lx * cosR - ly * sinR,
+        y = centerY + lx * sinR + ly * cosR
+    )
+
+    val borderColor = if (isRotating && isAngleSnapped) Color(0xFF00D8F5) else Color.White
+
+    // Borda de seleção nítida (espessura constante em qualquer nível de zoom) + guia angular ciano
+    if (drawSelectionBorder || (isRotating && isAngleSnapped)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (isRotating && isAngleSnapped) {
+                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                val isVerticalSnap = abs(abs(rotationDegrees) - 90f) < 5f
+                if (isVerticalSnap) {
+                    val x = centerX.coerceIn(0f, size.width)
+                    drawLine(
+                        color = Color(0xFF00D8F5),
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = dash
+                    )
+                } else {
+                    val y = centerY.coerceIn(0f, size.height)
+                    drawLine(
+                        color = Color(0xFF00D8F5),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = dash
+                    )
+                }
+            }
+            if (drawSelectionBorder) {
+                val cornerPx = borderCornerRadiusDp.toPx()
+                val strokePx = 1.6.dp.toPx()
+                rotate(degrees = rotationDegrees, pivot = Offset(centerX, centerY)) {
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(centerX - hw, centerY - hh),
+                        size = Size(hw * 2f, hh * 2f),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+        }
+    }
+
+    val handleTouchDp = 38.dp
+    val handleVisualDp = 24.dp
+    val handleHalfTouchPx = with(density) { (handleTouchDp / 2f).toPx() }
+    val handlePadEdgePx = with(density) { 14.dp.toPx() }
+
+    val topLeftCorner = rotatedCorner(-hw, -hh)
+    val bottomRightCorner = rotatedCorner(hw, hh)
+
+    val maxX = (canvasWidthPx - handlePadEdgePx).coerceAtLeast(handlePadEdgePx)
+    val maxY = (canvasHeightPx - handlePadEdgePx).coerceAtLeast(handlePadEdgePx)
+    val deleteCenterX = topLeftCorner.x.coerceIn(handlePadEdgePx, maxX)
+    val deleteCenterY = topLeftCorner.y.coerceIn(handlePadEdgePx, maxY)
+    val resizeCenterX = bottomRightCorner.x.coerceIn(handlePadEdgePx, maxX)
+    val resizeCenterY = bottomRightCorner.y.coerceIn(handlePadEdgePx, maxY)
+
+    // Botão circular × (canto superior esquerdo) para excluir
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .offset {
+                IntOffset(
+                    x = (deleteCenterX - handleHalfTouchPx).roundToInt(),
+                    y = (deleteCenterY - handleHalfTouchPx).roundToInt()
+                )
+            }
+            .size(handleTouchDp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                latestOnDelete()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(handleVisualDp)
+                .clip(CircleShape)
+                .background(Color(0xE8161A1E))
+                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = deleteContentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+
+    // Alça circular (canto inferior direito) para redimensionar e girar com 1 dedo ao redor do centro
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .offset {
+                IntOffset(
+                    x = (resizeCenterX - handleHalfTouchPx).roundToInt(),
+                    y = (resizeCenterY - handleHalfTouchPx).roundToInt()
+                )
+            }
+            .size(handleTouchDp)
+            .onGloballyPositioned { rotateHandleCoords = it }
+            .pointerInput(clipId, canvasWidthPx, canvasHeightPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+
+                    val centerAtStart = Offset(latestCenterX, latestCenterY)
+                    val pStart = latestCanvasCoords
+                    val hStart = rotateHandleCoords
+                    val startFinger = if (pStart?.isAttached == true && hStart?.isAttached == true) {
+                        pStart.localPositionOf(hStart, down.position)
+                    } else {
+                        Offset(resizeCenterX, resizeCenterY)
+                    }
+                    val startDist = kotlin.math.hypot(
+                        startFinger.x - centerAtStart.x,
+                        startFinger.y - centerAtStart.y
+                    ).coerceAtLeast(18f)
+                    val startAngleDeg = Math.toDegrees(
+                        kotlin.math.atan2(
+                            (startFinger.y - centerAtStart.y).toDouble(),
+                            (startFinger.x - centerAtStart.x).toDouble()
+                        )
+                    ).toFloat()
+                    val startScale = latestScaleProvider()
+                    val startRotation = latestRotationProvider()
+                    latestOnStart()
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) break
+                            change.consume()
+
+                            val pCur = latestCanvasCoords
+                            val hCur = rotateHandleCoords
+                            if (pCur?.isAttached == true && hCur?.isAttached == true) {
+                                val curFinger = pCur.localPositionOf(hCur, change.position)
+                                val dx = curFinger.x - centerAtStart.x
+                                val dy = curFinger.y - centerAtStart.y
+                                val curDist = kotlin.math.hypot(dx, dy).coerceAtLeast(12f)
+                                val curAngleDeg = Math.toDegrees(
+                                    kotlin.math.atan2(dy.toDouble(), dx.toDouble())
+                                ).toFloat()
+                                latestOnUpdate(startScale, startRotation, curDist / startDist, curAngleDeg - startAngleDeg)
+                            }
+                        }
+                    } finally {
+                        latestOnEnd()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(handleVisualDp)
+                .clip(CircleShape)
+                .background(Color(0xE8161A1E))
+                .border(
+                    width = 1.dp,
+                    color = if (isRotating && isAngleSnapped) Color(0xFF00D8F5) else Color.White.copy(alpha = 0.4f),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(13.dp)) {
+                val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val w = size.width
+                val h = size.height
+                val color = if (isRotating && isAngleSnapped) Color(0xFF00D8F5) else Color.White
+                val topPath = Path().apply {
+                    moveTo(w * 0.14f, h * 0.48f)
+                    lineTo(w * 0.14f, h * 0.24f)
+                    lineTo(w * 0.80f, h * 0.24f)
+                }
+                drawPath(topPath, color = color, style = stroke)
+                val topHead = Path().apply {
+                    moveTo(w * 0.62f, h * 0.08f)
+                    lineTo(w * 0.82f, h * 0.24f)
+                    lineTo(w * 0.62f, h * 0.40f)
+                }
+                drawPath(topHead, color = color, style = stroke)
+                val botPath = Path().apply {
+                    moveTo(w * 0.86f, h * 0.52f)
+                    lineTo(w * 0.86f, h * 0.76f)
+                    lineTo(w * 0.20f, h * 0.76f)
+                }
+                drawPath(botPath, color = color, style = stroke)
+                val botHead = Path().apply {
+                    moveTo(w * 0.38f, h * 0.60f)
+                    lineTo(w * 0.18f, h * 0.76f)
+                    lineTo(w * 0.38f, h * 0.92f)
+                }
+                drawPath(botHead, color = color, style = stroke)
+            }
+        }
+    }
+
+    // Badge flutuante horizontal de ângulo de rotação (ex: 35° / 0°)
+    if (showAngleBadge) {
+        val topMostY = minOf(
+            rotatedCorner(-hw, -hh).y,
+            rotatedCorner(hw, -hh).y,
+            rotatedCorner(-hw, hh).y,
+            rotatedCorner(hw, hh).y
+        )
+        val displayDeg = rotationDegrees.roundToInt().let { if (it == -180) 180 else if (it == 0) 0 else it }
+        val badgeHalfW = with(density) { 22.dp.toPx() }
+        val badgeOffsetTop = with(density) { 26.dp.toPx() }
+        val badgeX = (centerX - badgeHalfW).coerceIn(4f, (canvasWidthPx - badgeHalfW * 2f).coerceAtLeast(4f))
+        val badgeY = (topMostY - badgeOffsetTop).coerceIn(4f, (canvasHeightPx - badgeOffsetTop).coerceAtLeast(4f))
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(badgeX.roundToInt(), badgeY.roundToInt()) }
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xCC0D1114))
+                .border(
+                    width = 0.8.dp,
+                    color = if (isAngleSnapped) Color(0xFF00D8F5) else Color.White.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = "${displayDeg}°",
+                color = if (isAngleSnapped) Color(0xFF00D8F5) else Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
 

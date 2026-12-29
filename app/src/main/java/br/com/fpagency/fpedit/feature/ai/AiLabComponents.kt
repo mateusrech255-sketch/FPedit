@@ -109,6 +109,9 @@ fun getAiToolIcon(toolId: AiToolId): ImageVector {
 
 @Composable
 fun AiLabTopBar(
+    creditsBalance: Int = 0,
+    isAdmin: Boolean = false,
+    onPlansClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -122,7 +125,8 @@ fun AiLabTopBar(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
         ) {
             Box(
                 modifier = Modifier
@@ -154,20 +158,27 @@ fun AiLabTopBar(
                 Text(
                     text = "Ferramentas mágicas · Estúdio FPedit",
                     color = AiMuted,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
+        Spacer(modifier = Modifier.width(8.dp))
+
         Surface(
             shape = CircleShape,
             color = AiCyan.copy(alpha = 0.14f),
-            border = BorderStroke(0.8.dp, AiCyan.copy(alpha = 0.38f))
+            border = BorderStroke(0.8.dp, AiCyan.copy(alpha = 0.38f)),
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onPlansClick)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -176,10 +187,79 @@ fun AiLabTopBar(
                         .background(AiCyan)
                 )
                 Text(
-                    text = "IA LOCAL",
+                    text = if (isAdmin) "ADMIN · ∞" else "$creditsBalance CR · PLANOS",
                     color = AiCyan,
                     fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AiLabCreditsStrip(
+    planName: String,
+    creditsBalance: Int,
+    isAdmin: Boolean,
+    onPlansClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onPlansClick),
+        shape = RoundedCornerShape(14.dp),
+        color = AiCardBg,
+        border = BorderStroke(0.9.dp, AiCyan.copy(alpha = 0.32f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isAdmin) {
+                        "Plano Admin · Créditos ilimitados"
+                    } else {
+                        "Plano $planName · $creditsBalance crédito(s) IA"
+                    },
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Recarregue ou assine via Pix e Cartão (InfinitePay)",
+                    color = AiMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Planos",
+                    color = AiCyan,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Ver planos",
+                    tint = AiCyan,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

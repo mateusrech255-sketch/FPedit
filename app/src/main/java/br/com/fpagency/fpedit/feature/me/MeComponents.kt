@@ -61,6 +61,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSwitch
 import androidx.compose.ui.unit.sp
 import br.com.fpagency.fpedit.core.auth.CircularUserAvatar
 import kotlin.math.roundToInt
@@ -333,6 +335,112 @@ private fun StatColumn(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun MeSubscriptionCard(
+    planDisplayName: String,
+    creditsBalance: Int,
+    isPaidPlan: Boolean,
+    isAdmin: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (isPaidPlan) Color(0xFF10B981) else MeCyan
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF11202D), Color(0xFF16182A), Color(0xFF1D152E))
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(MeCyan.copy(alpha = 0.6f), Color(0xFF8B5CF6).copy(alpha = 0.45f))
+                ),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accent.copy(alpha = 0.16f),
+                        border = BorderStroke(0.7.dp, accent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = planDisplayName.uppercase(),
+                            color = accent,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (isPaidPlan) {
+                        Text(
+                            text = "Zero Anúncios",
+                            color = Color(0xFF10B981),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (isAdmin) {
+                        "Créditos IA ilimitados"
+                    } else {
+                        "$creditsBalance crédito(s) IA disponíveis"
+                    },
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isPaidPlan) {
+                        "Gerencie seu plano ou recarregue via InfinitePay."
+                    } else {
+                        "Assine via Pix ou Cartão (InfinitePay) e remova anúncios."
+                    },
+                    color = MeMutedText,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Button(
+                onClick = onClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MeCyan,
+                    contentColor = MeCyanInk
+                ),
+                shape = CircleShape,
+                modifier = Modifier.height(36.dp)
+            ) {
+                Text(
+                    text = if (isPaidPlan) "Gerenciar" else "Planos",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
     }
 }
 
@@ -620,17 +728,24 @@ fun MeSwitchSettingRow(
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MeCyanInk,
-                    checkedTrackColor = MeCyan,
-                    uncheckedThumbColor = Color(0xFF9EA3B4),
-                    uncheckedTrackColor = Color(0xFF232634),
-                    uncheckedBorderColor = Color(0xFF34384B)
+            if (LocalMorphicEnabled.current) {
+                MorphicSwitch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
                 )
-            )
+            } else {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MeCyanInk,
+                        checkedTrackColor = MeCyan,
+                        uncheckedThumbColor = Color(0xFF9EA3B4),
+                        uncheckedTrackColor = Color(0xFF232634),
+                        uncheckedBorderColor = Color(0xFF34384B)
+                    )
+                )
+            }
         }
         if (showDivider) {
             HorizontalDivider(

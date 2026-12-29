@@ -79,7 +79,8 @@ fun ImageGenerationDialog(
     onEdit: () -> Unit,
     onDismiss: () -> Unit,
     generatedImagePath: String?,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    onUpgradeClick: (() -> Unit)? = null
 ) {
     var localPrompt by remember { mutableStateOf(prompt) }
     val canGenerate = localPrompt.isNotBlank() || !imageUri.isNullOrBlank()
@@ -133,12 +134,20 @@ fun ImageGenerationDialog(
                     ) {
                         Icon(imageVector = Icons.Rounded.Image, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(20.dp))
                     }
-                    Text(
-                        text = "Gerar Imagens (Nano Banana)",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = "Gerar Imagens (Nano Banana)",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Custo: 2 créditos IA por geração",
+                            color = BrandCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -205,8 +214,28 @@ fun ImageGenerationDialog(
                     color = Color(0xFFFF5252),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
+                if (onUpgradeClick != null) {
+                    OutlinedButton(
+                        onClick = onUpgradeClick,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BrandCyan.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = BrandCyan.copy(alpha = 0.12f),
+                            contentColor = BrandCyan
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = "Ver Planos e Recarregar Créditos",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             Surface(
@@ -318,7 +347,8 @@ fun VideoGenerationDialog(
     onEdit: () -> Unit,
     onDismiss: () -> Unit,
     generatedVideoPath: String?,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    onUpgradeClick: (() -> Unit)? = null
 ) {
     var localPrompt by remember { mutableStateOf(prompt) }
     val canGenerate = localPrompt.isNotBlank() || !imageUri.isNullOrBlank()
@@ -367,12 +397,20 @@ fun VideoGenerationDialog(
                     ) {
                         Icon(imageVector = Icons.Rounded.Movie, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(20.dp))
                     }
-                    Text(
-                        text = "Gerar / Animar Vídeo (Omni)",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = "Gerar / Animar Vídeo (Omni)",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Custo: 12–24 créditos IA (720p HD)",
+                            color = Color(0xFF10B981),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -439,8 +477,28 @@ fun VideoGenerationDialog(
                     color = Color(0xFFFF5252),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
+                if (onUpgradeClick != null) {
+                    OutlinedButton(
+                        onClick = onUpgradeClick,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BrandCyan.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = BrandCyan.copy(alpha = 0.12f),
+                            contentColor = BrandCyan
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = "Ver Planos e Recarregar Créditos",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             Surface(

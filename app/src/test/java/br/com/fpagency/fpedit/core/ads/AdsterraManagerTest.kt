@@ -30,4 +30,13 @@ class AdsterraManagerTest {
         // Exactly 3 minutes later -> cooldown elapsed
         assertTrue(manager.isCooldownElapsed(nowMs = lastShown + AdsterraConfig.COOLDOWN_MILLIS))
     }
+
+    @Test
+    fun `openDirectLinkIfAllowed returns false when user has active paid subscription`() = runTest {
+        coEvery { userPreferencesRepository.hasActivePaidSubscription(any()) } returns true
+        coEvery { userPreferencesRepository.getLastAdDirectLinkShownAtMs() } returns 0L
+
+        assertTrue(manager.hasAdFreeSubscription(nowMs = 1_000_000L))
+        assertFalse(manager.openDirectLinkIfAllowed(activityContext = mockk(relaxed = true), nowMs = 1_000_000L))
+    }
 }

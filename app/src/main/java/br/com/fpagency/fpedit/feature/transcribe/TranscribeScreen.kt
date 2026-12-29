@@ -28,6 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSnackbarHost
+import br.com.fpagency.fpedit.core.morphic.context.MorphicContentType
+import br.com.fpagency.fpedit.core.morphic.context.MorphicEditingState
+import br.com.fpagency.fpedit.core.morphic.context.MorphicScreenKind
+import br.com.fpagency.fpedit.core.morphic.context.MorphicTaskComplexity
+import br.com.fpagency.fpedit.core.morphic.context.ProvideMorphicContext
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 
 @Composable
 fun TranscribeScreen(
@@ -76,11 +84,24 @@ fun TranscribeScreen(
         )
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+    ProvideMorphicContext(
+        screen = MorphicScreenKind.Transcribe,
+        editingState = if (uiState.isTranscribing) MorphicEditingState.HeavyProcessing else MorphicEditingState.Browsing,
+        contentType = MorphicContentType.Subtitles,
+        taskComplexity = if (uiState.isTranscribing) MorphicTaskComplexity.Critical else MorphicTaskComplexity.Medium,
+    ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Color(0xFF0A0B0E),
+        containerColor = if (morphicEnabled) Morphic.palette.canvas else Color(0xFF0A0B0E),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (morphicEnabled) {
+                MorphicSnackbarHost(snackbarHostState)
+            } else {
+                SnackbarHost(snackbarHostState)
+            }
+        },
         topBar = {
             TranscribeTopBar(
                 hasSource = uiState.hasSource,
@@ -204,6 +225,7 @@ fun TranscribeScreen(
                 }
             }
         }
+    }
     }
 }
 

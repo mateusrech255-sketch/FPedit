@@ -53,6 +53,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicButton
+import br.com.fpagency.fpedit.core.morphic.components.MorphicToolbar
+import br.com.fpagency.fpedit.core.morphic.materials.MorphicMaterials
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -1051,6 +1055,54 @@ fun TranscribeBottomActionBar(
     onOpenInEditor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (LocalMorphicEnabled.current) {
+        MorphicToolbar(
+            modifier = modifier,
+            docked = true,
+            material = MorphicMaterials.Carbon,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SecondaryActionButton(
+                        label = "Copiar",
+                        icon = Icons.Rounded.ContentCopy,
+                        onClick = onCopyAll,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SecondaryActionButton(
+                        label = "Salvar .txt",
+                        icon = Icons.Rounded.Description,
+                        onClick = onSaveTxt,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SecondaryActionButton(
+                        label = "Compartilhar",
+                        icon = Icons.Rounded.Share,
+                        onClick = onShare,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                MorphicButton(
+                    text = if (isCreatingProject) "Preparando projeto..." else "Legendar e Abrir no Editor",
+                    onClick = onOpenInEditor,
+                    enabled = !isCreatingProject,
+                    loading = isCreatingProject,
+                    leadingIcon = Icons.Rounded.ClosedCaption,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        return
+    }
+
     Surface(
         color = Color(0xFF0D0E13),
         modifier = modifier.fillMaxWidth()

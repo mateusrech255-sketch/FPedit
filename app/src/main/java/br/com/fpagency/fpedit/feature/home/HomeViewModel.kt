@@ -12,6 +12,7 @@ import br.com.fpagency.fpedit.data.inbox.InboxRepository
 import br.com.fpagency.fpedit.data.media.MediaInspector
 import br.com.fpagency.fpedit.data.preferences.UserPreferences
 import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
+import br.com.fpagency.fpedit.data.preferences.formattedPlanBadge
 import br.com.fpagency.fpedit.data.project.ProjectRepository
 import br.com.fpagency.fpedit.domain.model.ExportSettings
 import br.com.fpagency.fpedit.domain.model.Project
@@ -74,6 +75,38 @@ class HomeViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = (authRepository.authState.value as? AuthState.Authenticated)?.profile?.effectivePhotoUrl
     )
+
+    val subscriptionPlan: StateFlow<String> = userPreferencesRepository.userPreferences
+        .map { it.subscriptionPlan }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = "free"
+        )
+
+    val subscriptionPlanBadge: StateFlow<String> = userPreferencesRepository.userPreferences
+        .map { it.formattedPlanBadge() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = "PRO"
+        )
+
+    val creditsBalance: StateFlow<Int> = userPreferencesRepository.userPreferences
+        .map { it.creditsBalance }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    val isSubscriptionAdmin: StateFlow<Boolean> = userPreferencesRepository.userPreferences
+        .map { it.isSubscriptionAdmin || it.subscriptionPlan.equals("admin", ignoreCase = true) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = false
+        )
 
     val projects: StateFlow<List<Project>> = projectRepository.getAllProjects()
         .stateIn(

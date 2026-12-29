@@ -92,6 +92,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.fpagency.fpedit.core.auth.CircularUserAvatar
 import br.com.fpagency.fpedit.core.auth.UserProfile
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicButton
+import br.com.fpagency.fpedit.core.morphic.components.MorphicButtonVariant
+import br.com.fpagency.fpedit.core.morphic.components.MorphicDialog
+import br.com.fpagency.fpedit.core.morphic.components.MorphicIconButton
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSurface
+import br.com.fpagency.fpedit.core.morphic.components.MorphicTextField
+import br.com.fpagency.fpedit.core.morphic.components.MorphicToolbar
+import br.com.fpagency.fpedit.core.morphic.context.LocalMorphicContext
+import br.com.fpagency.fpedit.core.morphic.haptics.MorphicHapticEvent
+import br.com.fpagency.fpedit.core.morphic.materials.MorphicMaterials
+import br.com.fpagency.fpedit.core.morphic.navigation.MorphicBar
+import br.com.fpagency.fpedit.core.morphic.navigation.MorphicBarBadge
+import br.com.fpagency.fpedit.core.morphic.navigation.MorphicBarItem
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
+import br.com.fpagency.fpedit.core.morphic.tokens.MorphicElevation
+import br.com.fpagency.fpedit.core.morphic.tokens.MorphicShapeTokens
 import br.com.fpagency.fpedit.domain.model.Project
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
@@ -145,6 +162,7 @@ private fun formatRelativeTimestamp(updatedAtMs: Long): String {
 fun HomeHeader(
     userProfile: UserProfile? = null,
     avatarUriOverride: String? = null,
+    planBadgeText: String = "PRO",
     onAvatarClick: () -> Unit = {},
     onProClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -213,7 +231,7 @@ fun HomeHeader(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "PRO",
+                        text = planBadgeText,
                         color = Color(0xFF00D8F5),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -944,6 +962,39 @@ fun RecentProjectItem(
 
 @Composable
 fun EmptyProjectsState(modifier: Modifier = Modifier) {
+    if (LocalMorphicEnabled.current) {
+        val palette = Morphic.palette
+        MorphicSurface(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            material = MorphicMaterials.Adaptive,
+            shape = MorphicShapeTokens.shapeMd,
+            elevation = MorphicElevation.Flat,
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Inbox,
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp),
+                    tint = palette.onSurfaceMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Nenhum projeto ainda",
+                    color = palette.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -986,6 +1037,29 @@ fun FPEditBottomNavigation(
         "Inbox" to Icons.Rounded.Email,
         "Eu" to Icons.Rounded.Person
     )
+
+    if (LocalMorphicEnabled.current) {
+        val barItems = remember(hasUnreadInbox) {
+            navItems.mapIndexed { index, (label, icon) ->
+                MorphicBarItem(
+                    key = "home_$index",
+                    label = label,
+                    icon = icon,
+                    badge = if (index == 3 && hasUnreadInbox) MorphicBarBadge.Dot else MorphicBarBadge.None
+                )
+            }
+        }
+        val contextDecision = LocalMorphicContext.current
+        MorphicBar(
+            items = barItems,
+            selectedIndex = selectedTab.coerceIn(0, barItems.lastIndex),
+            onSelect = { index -> onTabSelected(index, navItems[index].first) },
+            style = contextDecision.barStyle,
+            material = contextDecision.recommendedMaterial,
+            modifier = modifier,
+        )
+        return
+    }
 
     Surface(
         color = Color(0xFF0D0E13),
@@ -1054,6 +1128,38 @@ fun RenameProjectDialog(
 ) {
     var name by remember(project) { mutableStateOf(project.name) }
 
+    if (LocalMorphicEnabled.current) {
+        MorphicDialog(
+            onDismissRequest = onDismiss,
+            title = "Renomear Projeto",
+            actions = {
+                MorphicButton(
+                    text = "Cancelar",
+                    variant = MorphicButtonVariant.Tonal,
+                    onClick = onDismiss,
+                    haptic = MorphicHapticEvent.Selection,
+                )
+                MorphicButton(
+                    text = "Salvar",
+                    variant = MorphicButtonVariant.Primary,
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        if (name.isNotBlank()) onConfirm(name.trim())
+                    },
+                )
+            }
+        ) {
+            MorphicTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "Nome do projeto",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        return
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF171922),
@@ -1097,6 +1203,38 @@ fun SelectionBottomBar(
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (LocalMorphicEnabled.current) {
+        val palette = Morphic.palette
+        MorphicToolbar(
+            modifier = modifier,
+            docked = true,
+            material = MorphicMaterials.Satin,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MorphicIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "Cancelar",
+                    onClick = onClearSelection,
+                )
+                Text(
+                    text = "$selectedCount selecionado(s)",
+                    color = palette.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            MorphicIconButton(
+                icon = Icons.Rounded.Delete,
+                contentDescription = "Excluir",
+                tint = palette.error,
+                haptic = MorphicHapticEvent.Error,
+                onClick = onDeleteSelected,
+            )
+        }
+        return
+    }
+
     Surface(
         color = Color(0xFF0D0E13),
         modifier = modifier.fillMaxWidth()

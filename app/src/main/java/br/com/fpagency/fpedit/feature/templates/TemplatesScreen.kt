@@ -32,6 +32,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicLoading
+import br.com.fpagency.fpedit.core.morphic.context.MorphicScreenKind
+import br.com.fpagency.fpedit.core.morphic.context.ProvideMorphicContext
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 import br.com.fpagency.fpedit.data.templates.VideoTemplate
 
 @Composable
@@ -97,10 +102,12 @@ fun TemplatesScreen(
         )
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+    ProvideMorphicContext(screen = MorphicScreenKind.Templates) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0B0E))
+            .background(if (morphicEnabled) Morphic.palette.canvas else Color(0xFF0A0B0E))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             TemplatesTopSection(
@@ -118,7 +125,11 @@ fun TemplatesScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = Color(0xFF00D8F5))
+                        if (morphicEnabled) {
+                            MorphicLoading(diameter = 36.dp)
+                        } else {
+                            CircularProgressIndicator(color = Color(0xFF00D8F5))
+                        }
                     }
                 }
                 !uiState.errorMessage.isNullOrBlank() && uiState.templates.isEmpty() -> {
@@ -142,7 +153,7 @@ fun TemplatesScreen(
                 }
                 else -> {
                     LazyVerticalStaggeredGrid(
-                        columns = StaggeredGridCells.Fixed(2),
+                        columns = StaggeredGridCells.Adaptive(minSize = 168.dp),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
@@ -174,9 +185,14 @@ fun TemplatesScreen(
                     .background(Color.Black.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = Color(0xFF00D8F5))
+                if (morphicEnabled) {
+                    MorphicLoading(diameter = 36.dp)
+                } else {
+                    CircularProgressIndicator(color = Color(0xFF00D8F5))
+                }
             }
         }
+    }
     }
 }
 

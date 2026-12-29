@@ -38,6 +38,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.fpagency.fpedit.core.designsystem.theme.FPeditTheme
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSurface
+import br.com.fpagency.fpedit.core.morphic.haptics.MorphicHapticEvent
+import br.com.fpagency.fpedit.core.morphic.interaction.morphicClickable
+import br.com.fpagency.fpedit.core.morphic.interaction.morphicPressDeform
+import br.com.fpagency.fpedit.core.morphic.interaction.rememberMorphicPressState
+import br.com.fpagency.fpedit.core.morphic.materials.MorphicMaterials
+import br.com.fpagency.fpedit.core.morphic.theme.LocalMorphicHaptics
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
+import br.com.fpagency.fpedit.core.morphic.tokens.MorphicElevation
+import br.com.fpagency.fpedit.core.morphic.tokens.MorphicShapeTokens
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 
 @Composable
 fun EditorTopBar(
@@ -51,10 +64,15 @@ fun EditorTopBar(
     resolutionText: String = "1080P 30fps",
     onResolutionClick: () -> Unit = {}
 ) {
+    val morphicEnabled = LocalMorphicEnabled.current
+    val haptics = LocalMorphicHaptics.current
+    val barBg = if (morphicEnabled) Morphic.palette.surfaceLow else Color(0xFF0B0C10)
+    val dividerColor = if (morphicEnabled) Morphic.palette.outline else Color(0xFF191B23)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF0B0C10))
+            .background(barBg)
     ) {
         Row(
             modifier = Modifier
@@ -71,7 +89,10 @@ fun EditorTopBar(
                 horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 IconButton(
-                    onClick = onBackClick,
+                    onClick = {
+                        if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                        onBackClick()
+                    },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
@@ -83,7 +104,10 @@ fun EditorTopBar(
                 }
 
                 IconButton(
-                    onClick = onUndoClick,
+                    onClick = {
+                        if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                        onUndoClick()
+                    },
                     enabled = canUndo,
                     modifier = Modifier.size(36.dp)
                 ) {
@@ -96,7 +120,10 @@ fun EditorTopBar(
                 }
 
                 IconButton(
-                    onClick = onRedoClick,
+                    onClick = {
+                        if (morphicEnabled) haptics.perform(MorphicHapticEvent.Selection)
+                        onRedoClick()
+                    },
                     enabled = canRedo,
                     modifier = Modifier.size(36.dp)
                 ) {
@@ -109,61 +136,126 @@ fun EditorTopBar(
                 }
             }
 
-            // Direita: Seletor de Resolução/FPS + Botão Exportar em ciano CapCut
+            // Direita: Seletor de Resolução/FPS + Botão Exportar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF181A22),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(0.8.dp, Color(0xFF282B36), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onResolutionClick)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                if (morphicEnabled) {
+                    val resInteraction = remember { MutableInteractionSource() }
+                    val resPress = rememberMorphicPressState(resInteraction)
+                    MorphicSurface(
+                        material = MorphicMaterials.Carbon,
+                        shape = MorphicShapeTokens.shapeMd,
+                        elevation = MorphicElevation.Flat,
+                        press = resPress,
+                        modifier = Modifier
+                            .morphicPressDeform(resPress)
+                            .morphicClickable(
+                                interactionSource = resInteraction,
+                                minTarget = false,
+                                onClick = onResolutionClick,
+                            ),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = resolutionText,
+                                color = Morphic.palette.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Configurar Resolução e FPS",
+                                tint = Morphic.palette.onSurfaceMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    val exportInteraction = remember { MutableInteractionSource() }
+                    val exportPress = rememberMorphicPressState(exportInteraction)
+                    Button(
+                        onClick = {
+                            haptics.perform(MorphicHapticEvent.Confirm)
+                            onExportClick()
+                        },
+                        interactionSource = exportInteraction,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Morphic.palette.accent,
+                            contentColor = Morphic.palette.onAccent
+                        ),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 16.dp,
+                            vertical = 0.dp
+                        ),
+                        modifier = Modifier
+                            .height(33.dp)
+                            .morphicPressDeform(exportPress)
                     ) {
                         Text(
-                            text = resolutionText,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = "Exportar",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
                         )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Configurar Resolução e FPS",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(15.dp)
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF181A22),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(0.8.dp, Color(0xFF282B36), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onResolutionClick)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = resolutionText,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Configurar Resolução e FPS",
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onExportClick,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF00D8F5),
+                            contentColor = Color(0xFF071117)
+                        ),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 16.dp,
+                            vertical = 0.dp
+                        ),
+                        modifier = Modifier.height(33.dp)
+                    ) {
+                        Text(
+                            text = "Exportar",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
                         )
                     }
                 }
-
-                Button(
-                    onClick = onExportClick,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF00D8F5),
-                        contentColor = Color(0xFF071117)
-                    ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 16.dp,
-                        vertical = 0.dp
-                    ),
-                    modifier = Modifier.height(33.dp)
-                ) {
-                    Text(
-                        text = "Exportar",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
             }
         }
-        HorizontalDivider(thickness = 0.8.dp, color = Color(0xFF191B23))
+        HorizontalDivider(thickness = 0.8.dp, color = dividerColor)
     }
 }
 

@@ -138,6 +138,8 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import br.com.fpagency.fpedit.data.media.BuiltInSfx
+import br.com.fpagency.fpedit.domain.assets.CloudAssetRuntimeRegistry
+import br.com.fpagency.fpedit.domain.assets.CloudCreativeAsset
 import br.com.fpagency.fpedit.domain.export.ExportEstimator
 import br.com.fpagency.fpedit.domain.model.AdjustParamType
 import br.com.fpagency.fpedit.domain.model.AdjustQualityCatalog
@@ -1067,11 +1069,21 @@ fun TextInlineEditorPanel(
     onConfirm: (content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     videoDurationUs: Long = 0L,
-    onLiveUpdate: ((content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit)? = null
+    onLiveUpdate: ((content: String, fontFamily: String, color: String, bgColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit)? = null,
+    cloudTextStyles: List<CloudCreativeAsset> = emptyList(),
+    downloadingIds: Set<String> = emptySet(),
+    isSyncingCloud: Boolean = false,
+    onSelectCloudTextStyle: (CloudCreativeAsset, onReady: (CloudCreativeAsset) -> Unit) -> Unit = { _, _ -> },
+    onRefreshCloud: () -> Unit = {},
+    onLiveUpdateStyled: ((content: String, fontFamily: String, color: String, bgColor: String?, strokeColor: String?, shadowColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit)? = null,
+    onConfirmStyled: ((content: String, fontFamily: String, color: String, bgColor: String?, strokeColor: String?, shadowColor: String?, fontSize: Float, durationUs: Long, animation: String, isPersistent: Boolean) -> Unit)? = null
 ) {
     var content by remember(initial?.id) { mutableStateOf(initial?.content ?: "") }
     var fontFamily by remember(initial?.id) { mutableStateOf(initial?.fontFamily ?: "sans") }
     var colorHex by remember(initial?.id) { mutableStateOf(initial?.color ?: "#FFFFFF") }
+    var bgColorHex by remember(initial?.id) { mutableStateOf(initial?.backgroundColor) }
+    var strokeColorHex by remember(initial?.id) { mutableStateOf(initial?.strokeColor) }
+    var shadowColorHex by remember(initial?.id) { mutableStateOf(initial?.shadowColor) }
     var hasBackground by remember(initial?.id) { mutableStateOf(initial?.backgroundColor != null) }
     var fontSize by remember(initial?.id) { mutableFloatStateOf(initial?.fontSize ?: 24f) }
     var isPersistent by remember(initial?.id, initial?.isPersistent) { mutableStateOf(initial?.isPersistent ?: false) }
@@ -1080,7 +1092,7 @@ fun TextInlineEditorPanel(
         mutableFloatStateOf(initialSec.coerceIn(0.5f, 15f))
     }
     var animation by remember(initial?.id) { mutableStateOf(initial?.animation ?: "fade") }
-    var styleTab by remember { mutableStateOf("style") } // "font" | "style" | "anim"
+    var styleTab by remember { mutableStateOf(if (cloudTextStyles.isNotEmpty()) "presets" else "style") } // "presets" | "style" | "font" | "anim"
 
     val colors = listOf("#FFFFFF", "#FFD700", "#00D8F5", "#FF5252", "#69F0AE", "#FF4081", "#000000")
     val fonts = listOf("sans" to "Padrão", "bold" to "Negrito", "serif" to "Serif", "mono" to "Mono", "cursive" to "Cursiva")
@@ -1089,18 +1101,36 @@ fun TextInlineEditorPanel(
     fun resolvedDurationUs(): Long =
         if (isPersistent && videoDurationUs > 0L) videoDurationUs else (durationSec * 1_000_000L).toLong()
 
+    fun resolvedBgColor(): String? = if (hasBackground) (bgColorHex ?: "#99000000") else null
+
     fun notifyLive() {
         if (initial != null && content.isNotBlank()) {
-            onLiveUpdate?.invoke(
-                content,
-                fontFamily,
-                colorHex,
-                if (hasBackground) "#99000000" else null,
-                fontSize,
-                resolvedDurationUs(),
-                animation,
-                isPersistent
-            )
+            val bg = resolvedBgColor()
+            if (onLiveUpdateStyled != null) {
+                onLiveUpdateStyled(
+                    content,
+                    fontFamily,
+                    colorHex,
+                    bg,
+                    strokeColorHex,
+                    shadowColorHex,
+                    fontSize,
+                    resolvedDurationUs(),
+                    animation,
+                    isPersistent
+                )
+            } else {
+                onLiveUpdate?.invoke(
+                    content,
+                    fontFamily,
+                    colorHex,
+                    bg,
+                    fontSize,
+                    resolvedDurationUs(),
+                    animation,
+                    isPersistent
+                )
+            }
         }
     }
 
@@ -1118,16 +1148,32 @@ fun TextInlineEditorPanel(
                 confirmEnabled = content.isNotBlank(),
                 onConfirm = {
                     if (content.isNotBlank()) {
-                        onConfirm(
-                            content,
-                            fontFamily,
-                            colorHex,
-                            if (hasBackground) "#99000000" else null,
-                            fontSize,
-                            resolvedDurationUs(),
-                            animation,
-                            isPersistent
-                        )
+                        val bg = resolvedBgColor()
+                        if (onConfirmStyled != null) {
+                            onConfirmStyled(
+                                content,
+                                fontFamily,
+                                colorHex,
+                                bg,
+                                strokeColorHex,
+                                shadowColorHex,
+                                fontSize,
+                                resolvedDurationUs(),
+                                animation,
+                                isPersistent
+                            )
+                        } else {
+                            onConfirm(
+                                content,
+                                fontFamily,
+                                colorHex,
+                                bg,
+                                fontSize,
+                                resolvedDurationUs(),
+                                animation,
+                                isPersistent
+                            )
+                        }
                     }
                 }
             )
@@ -1208,25 +1254,92 @@ fun TextInlineEditorPanel(
                 )
             }
 
-            // Abas estilo CapCut: Fonte | Estilo | Animação
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("style" to "Estilo", "font" to "Fonte", "anim" to "Animação").forEach { (key, label) ->
-                    val selected = styleTab == key
-                    Text(
-                        text = label,
-                        color = if (selected) CapCutCyan else Color.White.copy(alpha = 0.65f),
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) Color(0xFF202A30) else Color.Transparent)
-                            .clickable { styleTab = key }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+            // Abas estilo CapCut: Nuvem | Estilo | Fonte | Animação
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("presets" to "Nuvem", "style" to "Estilo", "font" to "Fonte", "anim" to "Animação").forEach { (key, label) ->
+                        val selected = styleTab == key
+                        Text(
+                            text = label,
+                            color = if (selected) CapCutCyan else Color.White.copy(alpha = 0.65f),
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) Color(0xFF202A30) else Color.Transparent)
+                                .clickable { styleTab = key }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                if (styleTab == "presets") {
+                    CloudCatalogSyncChip(isSyncing = isSyncingCloud, onClick = onRefreshCloud)
                 }
             }
 
             when (styleTab) {
+                "presets" -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        cloudTextStyles.forEach { asset ->
+                            val accent = parseComposeColor(asset.accentHex, CapCutCyan)
+                            val isDownloading = asset.id in downloadingIds
+                            Box(
+                                modifier = Modifier
+                                    .width(86.dp)
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(buildAssetPreviewBrush(asset))
+                                    .border(0.9.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onSelectCloudTextStyle(asset) { ready ->
+                                            val payload = CloudAssetRuntimeRegistry.getTextStyle(ready.id)
+                                            if (payload != null) {
+                                                fontFamily = if (CloudAssetRuntimeRegistry.getFontFilePath(ready.id) != null) {
+                                                    ready.id
+                                                } else {
+                                                    payload.fontFamily
+                                                }
+                                                colorHex = payload.textColorHex
+                                                bgColorHex = payload.backgroundColorHex
+                                                hasBackground = payload.backgroundColorHex != null
+                                                strokeColorHex = payload.strokeColorHex
+                                                shadowColorHex = payload.shadowColorHex
+                                                fontSize = payload.defaultFontSize.coerceIn(14f, 44f)
+                                                animation = payload.animation
+                                                notifyLive()
+                                            }
+                                        }
+                                    }
+                            ) {
+                                Text(
+                                    text = asset.previewText ?: asset.name.take(5).uppercase(),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = 4.dp)
+                                )
+                                CloudAssetStatusBadges(
+                                    isDownloaded = asset.isDownloaded,
+                                    isDownloading = isDownloading,
+                                    isPro = asset.isPro,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                        }
+                    }
+                }
                 "font" -> {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1416,7 +1529,12 @@ fun FiltersInlinePanel(
     selectedVideoClip: VideoClip?,
     onApplyFilter: (filterId: String, applyToAll: Boolean) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudFilters: List<CloudCreativeAsset> = emptyList(),
+    downloadingIds: Set<String> = emptySet(),
+    isSyncingCloud: Boolean = false,
+    onSelectCloudFilter: (CloudCreativeAsset, Boolean) -> Unit = { _, _ -> },
+    onRefreshCloud: () -> Unit = {}
 ) {
     var applyToAll by remember { mutableStateOf(false) }
     val activeFilter = selectedVideoClip?.filterId ?: "none"
@@ -1429,10 +1547,22 @@ fun FiltersInlinePanel(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            InlinePanelHeader(
-                title = "Filtros",
-                onConfirm = onClose
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    InlinePanelHeader(
+                        title = "Filtros",
+                        onConfirm = onClose
+                    )
+                }
+                if (cloudFilters.isNotEmpty() || isSyncingCloud) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CloudCatalogSyncChip(isSyncing = isSyncingCloud, onClick = onRefreshCloud)
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -1453,6 +1583,42 @@ fun FiltersInlinePanel(
                         ),
                         label = { Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
                     )
+                }
+
+                cloudFilters.forEach { asset ->
+                    val isSelected = activeFilter == asset.id
+                    val isDownloading = asset.id in downloadingIds
+                    Box(
+                        modifier = Modifier
+                            .width(84.dp)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(buildAssetPreviewBrush(asset))
+                            .border(
+                                width = if (isSelected) 2.dp else 0.8.dp,
+                                color = if (isSelected) CapCutCyan else Color.White.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSelectCloudFilter(asset, applyToAll) }
+                    ) {
+                        Text(
+                            text = asset.name,
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 4.dp)
+                        )
+                        CloudAssetStatusBadges(
+                            isDownloaded = asset.isDownloaded,
+                            isDownloading = isDownloading,
+                            isPro = asset.isPro,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
                 }
             }
 
@@ -1475,7 +1641,12 @@ fun TransitionsInlinePanel(
     selectedVideoClip: VideoClip?,
     onApplyTransition: (transitionId: String, durationUs: Long) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudTransitions: List<CloudCreativeAsset> = emptyList(),
+    downloadingIds: Set<String> = emptySet(),
+    isSyncingCloud: Boolean = false,
+    onSelectCloudTransition: (CloudCreativeAsset, Long) -> Unit = { _, _ -> },
+    onRefreshCloud: () -> Unit = {}
 ) {
     val activeTrans = selectedVideoClip?.transitionIn ?: "none"
     var durSec by remember(selectedVideoClip?.id, selectedVideoClip?.transitionDurationUs) {
@@ -1490,11 +1661,23 @@ fun TransitionsInlinePanel(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            InlinePanelHeader(
-                title = "Transições",
-                subtitle = String.format(Locale.ROOT, "%.1fs", durSec),
-                onConfirm = onClose
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    InlinePanelHeader(
+                        title = "Transições",
+                        subtitle = String.format(Locale.ROOT, "%.1fs", durSec),
+                        onConfirm = onClose
+                    )
+                }
+                if (cloudTransitions.isNotEmpty() || isSyncingCloud) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CloudCatalogSyncChip(isSyncing = isSyncingCloud, onClick = onRefreshCloud)
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -1515,6 +1698,44 @@ fun TransitionsInlinePanel(
                         ),
                         label = { Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
                     )
+                }
+
+                cloudTransitions.forEach { asset ->
+                    val isSelected = activeTrans == asset.id
+                    val isDownloading = asset.id in downloadingIds
+                    Box(
+                        modifier = Modifier
+                            .width(88.dp)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(buildAssetPreviewBrush(asset))
+                            .border(
+                                width = if (isSelected) 2.dp else 0.8.dp,
+                                color = if (isSelected) CapCutCyan else Color.White.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                onSelectCloudTransition(asset, (durSec * 1_000_000L).toLong())
+                            }
+                    ) {
+                        Text(
+                            text = asset.name,
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 4.dp)
+                        )
+                        CloudAssetStatusBadges(
+                            isDownloaded = asset.isDownloaded,
+                            isDownloading = isDownloading,
+                            isPro = asset.isPro,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
                 }
             }
 

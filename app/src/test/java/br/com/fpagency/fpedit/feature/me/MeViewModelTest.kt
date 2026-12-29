@@ -149,4 +149,23 @@ class MeViewModelTest {
 
         coVerify(exactly = 1) { authRepository.signOut() }
     }
+
+    @Test
+    fun `morphic preferences setters delegate to repository`() = runTest {
+        every { userPreferencesRepository.userPreferences } returns flowOf(UserPreferences())
+        every { projectRepository.getAllProjects() } returns flowOf(emptyList())
+
+        val viewModel = MeViewModel(userPreferencesRepository, projectRepository, thumbnailRepository, authRepository, hardwareAccelerationManager, context)
+        viewModel.setMorphicEnabled(false)
+        viewModel.setMorphicThemeMode("amoled")
+        viewModel.setMorphicQualityMode("balanced")
+        viewModel.setMorphicHapticsEnabled(false)
+        viewModel.setMorphicReduceMotion(true)
+
+        coVerify(exactly = 1) { userPreferencesRepository.updateMorphicPreferences(enabled = false) }
+        coVerify(exactly = 1) { userPreferencesRepository.updateMorphicPreferences(themeMode = "amoled") }
+        coVerify(exactly = 1) { userPreferencesRepository.updateMorphicPreferences(qualityMode = "balanced") }
+        coVerify(exactly = 1) { userPreferencesRepository.updateMorphicPreferences(hapticsEnabled = false) }
+        coVerify(exactly = 1) { userPreferencesRepository.updateMorphicPreferences(reduceMotion = true) }
+    }
 }

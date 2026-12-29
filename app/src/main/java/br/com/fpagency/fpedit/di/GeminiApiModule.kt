@@ -1,6 +1,7 @@
 package br.com.fpagency.fpedit.di
 
 import br.com.fpagency.fpedit.BuildConfig
+import br.com.fpagency.fpedit.data.preferences.UserPreferencesRepository
 import br.com.fpagency.fpedit.feature.ai.GeminiApiService
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -9,6 +10,10 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -21,9 +26,13 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object GeminiApiModule {
 
+    private val creditsSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Provides
     @Singleton
-    fun provideGeminiOkHttpClient(): OkHttpClient {
+    fun provideGeminiOkHttpClient(
+        userPreferencesRepository: UserPreferencesRepository
+    ): OkHttpClient {
         val firebaseSecurityInterceptor = Interceptor { chain ->
             val original = chain.request()
             val idToken = runCatching {
@@ -50,7 +59,15 @@ object GeminiApiModule {
             if (!appCheckToken.isNullOrBlank()) {
                 requestBuilder.header("X-Firebase-AppCheck", appCheckToken)
             }
-            chain.proceed(requestBuilder.build())
+            val response = chain.proceed(requestBuilder.build())
+            response.header("X-Credits-Remaining")?.toIntOrNull()?.let { remaining ->
+                creditsSyncScope.launch {
+                    runCatching {
+                        userPreferencesRepository.updateCachedCreditsBalance(remaining)
+                    }
+                }
+            }
+            response
         }
 
         val logging = HttpLoggingInterceptor().apply {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Description
@@ -22,8 +23,12 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -41,7 +46,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.core.morphic.components.MorphicButton
+import br.com.fpagency.fpedit.core.morphic.components.MorphicButtonVariant
+import br.com.fpagency.fpedit.core.morphic.components.MorphicDialog
+import br.com.fpagency.fpedit.core.morphic.components.MorphicRadioButton
+import br.com.fpagency.fpedit.core.morphic.diagnostics.rememberMorphicDiagnosticSnapshot
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
+import br.com.fpagency.fpedit.data.preferences.hasActivePaidPlan
+import br.com.fpagency.fpedit.data.preferences.toMorphicUserPreferences
+import br.com.fpagency.fpedit.data.subscription.formatPlanDisplayName
 import br.com.fpagency.fpedit.feature.legal.LegalSection
+import java.util.Locale
 
 @Composable
 fun MeScreen(
@@ -50,13 +65,17 @@ fun MeScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenLegalSection: (LegalSection) -> Unit = {},
-    viewModel: MeViewModel = hiltViewModel()
+    onOpenSubscription: () -> Unit = {},
+    viewModel: MeViewModel = hiltViewModel(),
+    cloudStorageViewModel: CloudAssetsStorageViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val cloudStorageState by cloudStorageViewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.preferences
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
+        cloudStorageViewModel.refresh()
     }
 
     LaunchedEffect(uiState.feedbackMessage) {
@@ -82,6 +101,9 @@ fun MeScreen(
     var showResetDefaultsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showMorphicThemeDialog by remember { mutableStateOf(false) }
+    var showMorphicQualityDialog by remember { mutableStateOf(false) }
+    var showClearCloudAssetsDialog by remember { mutableStateOf(false) }
 
     val authProfile = uiState.authProfile
     val effectiveDisplayName = authProfile?.displayName ?: prefs.displayName
@@ -154,6 +176,38 @@ fun MeScreen(
         )
     }
 
+    if (showClearCloudAssetsDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearCloudAssetsDialog = false },
+            containerColor = Color(0xFF14161D),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFB3B8C8),
+            title = { Text("Limpar Pacotes da Nuvem", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Isso removerá ${cloudStorageState.downloadedCount} pacote(s) baixado(s) (${cloudStorageState.sizeFormatted}) entre filtros, efeitos, transições, stickers e estilos de texto. Você poderá baixá-los novamente no Editor quando quiser."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearCloudAssetsDialog = false
+                        cloudStorageViewModel.clearDownloadedAssets {
+                            onShowMessage("Pacotes criativos da nuvem removidos.")
+                        }
+                    }
+                ) {
+                    Text("Limpar", color = Color(0xFF00D8F5), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCloudAssetsDialog = false }) {
+                    Text("Cancelar", color = Color(0xFF949BB0))
+                }
+            }
+        )
+    }
+
     if (showClearCacheDialog) {
         AlertDialog(
             onDismissRequest = { showClearCacheDialog = false },
@@ -222,6 +276,7 @@ fun MeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Versão ${uiState.appVersion}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Design System: FP Morphic — Adaptive Digital Matter", fontSize = 13.sp, color = Color(0xFF00D8F5))
                     Text("Motor de vídeo: AndroidX Media3 Transformer (HW)", fontSize = 13.sp)
                     Text("Efeitos ao vivo: AGSL RuntimeShader & ColorMatrix", fontSize = 13.sp)
                     Text("IA & Visão: ML Kit On-Device + FastConformer Neural Offline", fontSize = 13.sp)
@@ -251,6 +306,86 @@ fun MeScreen(
                 }
             }
         )
+    }
+
+    if (showMorphicThemeDialog) {
+        val themeOptions = listOf(
+            "dark" to "Dark Studio",
+            "amoled" to "AMOLED Puro",
+            "light" to "Light Editorial",
+            "high_contrast" to "Alto Contraste (WCAG)",
+            "adaptive" to "Adaptativo do Sistema",
+        )
+        MorphicDialog(
+            onDismissRequest = { showMorphicThemeDialog = false },
+            title = "Identidade & Modo Visual",
+            actions = {
+                MorphicButton(
+                    text = "Fechar",
+                    variant = MorphicButtonVariant.Tonal,
+                    onClick = { showMorphicThemeDialog = false },
+                )
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                themeOptions.forEach { (key, label) ->
+                    MorphicRadioButton(
+                        selected = prefs.morphicThemeMode == key,
+                        label = label,
+                        onClick = {
+                            viewModel.setMorphicThemeMode(key)
+                            showMorphicThemeDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showMorphicQualityDialog) {
+        val qualityOptions = listOf(
+            "auto" to "Morphic Auto (Recomendado)",
+            "essential" to "Morphic Essential",
+            "balanced" to "Morphic Balanced",
+            "advanced" to "Morphic Advanced",
+            "ultra" to "Morphic Ultra",
+        )
+        val diag = rememberMorphicDiagnosticSnapshot(prefs.toMorphicUserPreferences().qualityMode)
+        MorphicDialog(
+            onDismissRequest = { showMorphicQualityDialog = false },
+            title = "Motor Adaptativo de Desempenho",
+            actions = {
+                MorphicButton(
+                    text = "Fechar",
+                    variant = MorphicButtonVariant.Tonal,
+                    onClick = { showMorphicQualityDialog = false },
+                )
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Ativo: ${diag.activeQuality.displayName} · Base: ${diag.baselineQuality.displayName}\n" +
+                        "AGSL: ${if (diag.agslActive) "Ativo" else if (diag.agslSupported) "Disponível" else "Fallback"} · " +
+                        "${diag.maxRefreshHz.toInt()} Hz (${String.format(Locale.ROOT, "%.1f", diag.targetFrameBudgetMs)} ms/quadro)",
+                    color = Morphic.palette.accentOnSurface,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                qualityOptions.forEach { (key, label) ->
+                    MorphicRadioButton(
+                        selected = prefs.morphicQualityMode == key,
+                        label = label,
+                        onClick = {
+                            viewModel.setMorphicQualityMode(key)
+                            showMorphicQualityDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -291,6 +426,16 @@ fun MeScreen(
         )
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        MeSubscriptionCard(
+            planDisplayName = formatPlanDisplayName(prefs.subscriptionPlan),
+            creditsBalance = prefs.creditsBalance,
+            isPaidPlan = prefs.hasActivePaidPlan(),
+            isAdmin = prefs.isSubscriptionAdmin || prefs.subscriptionPlan.equals("admin", ignoreCase = true),
+            onClick = onOpenSubscription
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         MeStudioBannerCard(
             onNewProjectClick = onCreateNewProject,
@@ -349,7 +494,76 @@ fun MeScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        val morphicThemeLabel = when (prefs.morphicThemeMode) {
+            "amoled" -> "AMOLED"
+            "light" -> "Light"
+            "high_contrast" -> "Alto Contraste"
+            "adaptive" -> "Adaptativo"
+            else -> "Dark Studio"
+        }
+        val morphicQualityLabel = when (prefs.morphicQualityMode) {
+            "essential" -> "Essential"
+            "balanced" -> "Balanced"
+            "advanced" -> "Advanced"
+            "ultra" -> "Ultra"
+            else -> "Auto"
+        }
+        MeSettingsGroup(title = "FP Morphic Design System") {
+            MeSwitchSettingRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = "Interface FP Morphic",
+                subtitle = "Adaptive Digital Matter em todo o app",
+                checked = prefs.morphicEnabled,
+                onCheckedChange = { viewModel.setMorphicEnabled(it) }
+            )
+            MeNavigationSettingRow(
+                icon = Icons.Rounded.Palette,
+                title = "Identidade & Modo Visual",
+                valueText = morphicThemeLabel,
+                onClick = { showMorphicThemeDialog = true }
+            )
+            MeNavigationSettingRow(
+                icon = Icons.Rounded.Speed,
+                title = "Motor Adaptativo de Desempenho",
+                valueText = morphicQualityLabel,
+                onClick = { showMorphicQualityDialog = true }
+            )
+            MeSwitchSettingRow(
+                icon = Icons.Rounded.Vibration,
+                title = "Resposta Háptica Tátil",
+                subtitle = "Feedback físico sutil em gestos e seleções",
+                checked = prefs.morphicHapticsEnabled,
+                onCheckedChange = { viewModel.setMorphicHapticsEnabled(it) }
+            )
+            MeSwitchSettingRow(
+                icon = Icons.Rounded.SlowMotionVideo,
+                title = "Reduzir Movimento",
+                subtitle = "Desativa elasticidade e animações contínuas",
+                checked = prefs.morphicReduceMotion,
+                onCheckedChange = { viewModel.setMorphicReduceMotion(it) },
+                showDivider = false
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         MeSettingsGroup(title = "Armazenamento e Sistema") {
+            MeNavigationSettingRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = "Pacotes Criativos da Nuvem",
+                valueText = if (cloudStorageState.isClearing) {
+                    "Limpando..."
+                } else {
+                    "${cloudStorageState.downloadedCount} baixados · ${cloudStorageState.sizeFormatted}"
+                },
+                onClick = {
+                    if (!cloudStorageState.isClearing && cloudStorageState.downloadedCount > 0) {
+                        showClearCloudAssetsDialog = true
+                    } else if (cloudStorageState.downloadedCount == 0) {
+                        onShowMessage("Nenhum pacote criativo baixado no momento.")
+                    }
+                }
+            )
             MeNavigationSettingRow(
                 icon = Icons.Rounded.CleaningServices,
                 title = "Limpar Cache de Mídia",

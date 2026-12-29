@@ -42,6 +42,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicSnackbarHost
+import br.com.fpagency.fpedit.core.morphic.context.MorphicContentType
+import br.com.fpagency.fpedit.core.morphic.context.MorphicEditingState
+import br.com.fpagency.fpedit.core.morphic.context.MorphicScreenKind
+import br.com.fpagency.fpedit.core.morphic.context.MorphicTaskComplexity
+import br.com.fpagency.fpedit.core.morphic.context.ProvideMorphicContext
+import br.com.fpagency.fpedit.core.morphic.editor.MorphicExportInterface
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 import br.com.fpagency.fpedit.data.templates.PublishTemplateState
 import br.com.fpagency.fpedit.domain.export.ExportState
 
@@ -87,63 +96,91 @@ fun ExportScreen(
         }
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+    val isExportRunning = uiState.exportState is ExportState.Exporting ||
+        uiState.exportState is ExportState.Validating
+    val exportProgress = (uiState.exportState as? ExportState.Exporting)?.progress
+
+    ProvideMorphicContext(
+        screen = MorphicScreenKind.Export,
+        editingState = if (isExportRunning) MorphicEditingState.HeavyProcessing else MorphicEditingState.Browsing,
+        contentType = MorphicContentType.Video,
+        taskComplexity = MorphicTaskComplexity.Critical,
+    ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Color(0xFF0A0B0E),
+        containerColor = if (morphicEnabled) Morphic.palette.canvas else Color(0xFF0A0B0E),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (morphicEnabled) {
+                MorphicSnackbarHost(snackbarHostState)
+            } else {
+                SnackbarHost(snackbarHostState)
+            }
+        },
         topBar = {
             ExportTopBar(onBackClick = onNavigateBack)
         },
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0B0C10))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.8.dp)
-                        .background(Color(0xFF191B23))
+            val buttonLabel = if (uiState.publishAfterExport) {
+                "Exportar e Publicar Modelo"
+            } else {
+                "Iniciar Exportação"
+            }
+            if (morphicEnabled) {
+                MorphicExportInterface(
+                    buttonText = buttonLabel,
+                    summaryText = "Codificação em andamento (${uiState.settings.resolution.uppercase()} • ${uiState.settings.frameRate}fps)",
+                    isExporting = isExportRunning,
+                    enabled = uiState.project != null && !isExportRunning,
+                    progress = exportProgress,
+                    leadingIcon = Icons.Default.FileDownload,
+                    onStartExport = { viewModel.startExport() },
                 )
-                Box(
+            } else {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .background(Color(0xFF0B0C10))
                 ) {
-                    Button(
-                        onClick = { viewModel.startExport() },
-                        enabled = uiState.project != null &&
-                            uiState.exportState !is ExportState.Exporting &&
-                            uiState.exportState !is ExportState.Validating,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF00D8F5),
-                            contentColor = Color(0xFF061318),
-                            disabledContainerColor = Color(0xFF1E222E),
-                            disabledContentColor = Color(0xFF6B7280)
-                        ),
-                        shape = RoundedCornerShape(14.dp),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(0.8.dp)
+                            .background(Color(0xFF191B23))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.FileDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(
-                            text = if (uiState.publishAfterExport) {
-                                "Exportar e Publicar Modelo"
-                            } else {
-                                "Iniciar Exportação"
-                            },
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Button(
+                            onClick = { viewModel.startExport() },
+                            enabled = uiState.project != null && !isExportRunning,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF00D8F5),
+                                contentColor = Color(0xFF061318),
+                                disabledContainerColor = Color(0xFF1E222E),
+                                disabledContentColor = Color(0xFF6B7280)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = buttonLabel,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -265,6 +302,7 @@ fun ExportScreen(
                 )
             }
         }
+    }
     }
 }
 

@@ -1,5 +1,6 @@
 package br.com.fpagency.fpedit.domain.model
 
+import br.com.fpagency.fpedit.domain.assets.CloudAssetRuntimeRegistry
 import kotlinx.serialization.Serializable
 import java.util.UUID
 import kotlin.math.abs
@@ -594,6 +595,35 @@ object VideoFxEvaluator {
         }
         if ("neon" in cleaned) {
             neon = 0.85f
+        }
+
+        // Efeitos FX baixados da nuvem (CapCut-style)
+        for (id in cleaned) {
+            val cloud = CloudAssetRuntimeRegistry.getEffect(id) ?: continue
+            if (cloud.shakeStrength > 0.01f) {
+                offX += (kotlin.math.sin(tSec * cloud.shakeFreq) * 0.018 * cloud.shakeStrength).toFloat()
+                offY += (kotlin.math.cos(tSec * (cloud.shakeFreq * 0.8)) * 0.014 * cloud.shakeStrength).toFloat()
+                zoom *= 1f + 0.045f * cloud.shakeStrength
+            }
+            if (cloud.zoomStrength > 0.01f && cloud.zoomFreq > 0.01f) {
+                val pulse = (kotlin.math.sin(tSec * Math.PI * cloud.zoomFreq) * 0.5 + 0.5).toFloat()
+                zoom *= 1f + pulse * cloud.zoomStrength
+            }
+            if (cloud.strobeStrength > 0.01f && cloud.strobeFreq > 0.01f) {
+                val phase = (tSec * cloud.strobeFreq) % 1.0
+                if (phase < 0.16) {
+                    val s = ((1.0 - phase / 0.16) * 0.65 * cloud.strobeStrength).toFloat()
+                    strobe = maxOf(strobe, s)
+                }
+            }
+            if (cloud.glitchStrength > 0.01f) {
+                val burst = ((kotlin.math.sin(tSec * 12.0) * 0.5 + 0.5) * (kotlin.math.cos(tSec * 4.3) * 0.5 + 0.5)).toFloat()
+                glitch = maxOf(glitch, ((0.35f + 0.65f * burst) * cloud.glitchStrength).coerceIn(0f, 1f))
+            }
+            vhs = maxOf(vhs, cloud.vhsStrength.coerceIn(0f, 1f))
+            dreamy = maxOf(dreamy, cloud.dreamyStrength.coerceIn(0f, 1f))
+            noir = maxOf(noir, cloud.noirStrength.coerceIn(0f, 1f))
+            neon = maxOf(neon, cloud.neonStrength.coerceIn(0f, 1f))
         }
 
         return EvaluatedVideoFx(

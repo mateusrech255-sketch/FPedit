@@ -168,6 +168,47 @@ class MeViewModel @Inject constructor(
         }
     }
 
+    fun setMorphicEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.updateMorphicPreferences(enabled = enabled)
+            localActionState.update {
+                it.copy(
+                    feedbackMessage = if (enabled) "FP Morphic ativado." else "Interface clássica restaurada."
+                )
+            }
+        }
+    }
+
+    fun setMorphicThemeMode(themeMode: String) {
+        viewModelScope.launch {
+            userPreferencesRepository.updateMorphicPreferences(themeMode = themeMode)
+            localActionState.update {
+                it.copy(feedbackMessage = "Modo visual atualizado.")
+            }
+        }
+    }
+
+    fun setMorphicQualityMode(qualityMode: String) {
+        viewModelScope.launch {
+            userPreferencesRepository.updateMorphicPreferences(qualityMode = qualityMode)
+            localActionState.update {
+                it.copy(feedbackMessage = "Nível de desempenho FP Morphic atualizado.")
+            }
+        }
+    }
+
+    fun setMorphicHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.updateMorphicPreferences(hapticsEnabled = enabled)
+        }
+    }
+
+    fun setMorphicReduceMotion(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.updateMorphicPreferences(reduceMotion = enabled)
+        }
+    }
+
     fun clearCache() {
         viewModelScope.launch {
             localActionState.update { it.copy(isClearingCache = true) }

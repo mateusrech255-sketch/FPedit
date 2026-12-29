@@ -41,6 +41,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.components.MorphicBadge
+import br.com.fpagency.fpedit.core.morphic.components.MorphicIconButton
+import br.com.fpagency.fpedit.core.morphic.components.MorphicLoading
+import br.com.fpagency.fpedit.core.morphic.materials.MorphicMaterials
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,10 +72,12 @@ fun InboxScreen(
         )
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0B0E))
+            .background(if (morphicEnabled) Morphic.palette.canvas else Color(0xFF0A0B0E))
     ) {
         // Cabeçalho da aba Inbox
         Row(
@@ -106,14 +114,14 @@ fun InboxScreen(
                 Column {
                     Text(
                         text = "Inbox",
-                        color = Color.White,
+                        color = if (morphicEnabled) Morphic.palette.onSurface else Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp
                     )
                     Text(
                         text = "Avisos e comunicados FP Agency",
-                        color = Color(0xFFA2A9BC),
+                        color = if (morphicEnabled) Morphic.palette.onSurfaceMuted else Color(0xFFA2A9BC),
                         fontSize = 11.sp
                     )
                 }
@@ -124,49 +132,73 @@ fun InboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (uiState.unreadCount > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF00D8F5).copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "${uiState.unreadCount} não lido(s)",
-                            color = Color(0xFF00D8F5),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    if (morphicEnabled) {
+                        MorphicBadge(
+                            count = uiState.unreadCount,
+                            description = "${uiState.unreadCount} aviso(s) não lido(s)"
                         )
-                    }
+                        MorphicIconButton(
+                            icon = Icons.Rounded.DoneAll,
+                            contentDescription = "Marcar todos como lidos",
+                            tint = Morphic.palette.accentOnSurface,
+                            material = MorphicMaterials.Carbon,
+                            onClick = viewModel::markAllAsRead,
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF00D8F5).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "${uiState.unreadCount} não lido(s)",
+                                color = Color(0xFF00D8F5),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
 
+                        IconButton(
+                            onClick = viewModel::markAllAsRead,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF151720))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = "Marcar todos como lidos",
+                                tint = Color(0xFF00D8F5),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (morphicEnabled) {
+                    MorphicIconButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = "Atualizar avisos",
+                        enabled = !uiState.isRefreshing,
+                        material = MorphicMaterials.Carbon,
+                        onClick = viewModel::refresh,
+                    )
+                } else {
                     IconButton(
-                        onClick = viewModel::markAllAsRead,
+                        onClick = viewModel::refresh,
+                        enabled = !uiState.isRefreshing,
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF151720))
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DoneAll,
-                            contentDescription = "Marcar todos como lidos",
-                            tint = Color(0xFF00D8F5),
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Atualizar avisos",
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-
-                IconButton(
-                    onClick = viewModel::refresh,
-                    enabled = !uiState.isRefreshing,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF151720))
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Atualizar avisos",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
         }
@@ -182,11 +214,15 @@ fun InboxScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF00D8F5),
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        if (morphicEnabled) {
+                            MorphicLoading(diameter = 36.dp)
+                        } else {
+                            CircularProgressIndicator(
+                                color = Color(0xFF00D8F5),
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
                     }
                 }
                 !uiState.errorMessage.isNullOrBlank() && uiState.avisos.isEmpty() -> {

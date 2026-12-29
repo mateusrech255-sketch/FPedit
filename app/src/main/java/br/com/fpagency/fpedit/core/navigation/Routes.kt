@@ -23,3 +23,6 @@ data object AudioConvertRoute : NavKey
 
 @Serializable
 data class LegalRoute(val sectionKey: String = "privacy") : NavKey
+
+@Serializable
+data object SubscriptionRoute : NavKey

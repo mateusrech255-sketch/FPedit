@@ -137,9 +137,10 @@ object LegalContentRepository {
                 id = "privacy_05",
                 number = "05",
                 shortTopic = "Parceiros e Anúncios",
-                title = "Serviços de Terceiros e Links Publicitários",
+                title = "Serviços de Terceiros, Pagamentos InfinitePay e Links Publicitários",
                 paragraphs = listOf(
-                    "Para viabilizar a distribuição gratuita das ferramentas profissionais de edição, o aplicativo pode abrir periodicamente links patrocinados de parceiros publicitários (como rede Adsterra) por meio de abas seguras do navegador do sistema (Chrome Custom Tabs), respeitando intervalos de exibição registrados localmente.",
+                    "Para viabilizar a distribuição gratuita das ferramentas locais de edição, o aplicativo pode abrir periodicamente links patrocinados de parceiros publicitários (como rede Adsterra) por meio de abas seguras do navegador do sistema (Chrome Custom Tabs), respeitando intervalos de exibição registrados localmente. Usuários com plano pago ativo (Creator, Pro ou Studio) ficam livres desses links patrocinados durante a vigência da assinatura.",
+                    "A contratação opcional de assinaturas ou pacotes de créditos de IA em nuvem é processada externamente pela InfinitePay em ambiente criptografado (Pix e Cartão de Crédito). O FPedit não coleta nem armazena números de cartão de crédito, mantendo apenas o identificador do pedido, status de pagamento e saldo de créditos vinculados ao seu UID.",
                     "Ao interagir com páginas externas abertas no navegador, aplicam-se as políticas de privacidade e de cookies dos respectivos sites de destino. Infraestruturas de autenticação e armazenamento em nuvem contam com a proteção padrão do Google Firebase."
                 )
             ),
@@ -233,6 +234,16 @@ object LegalContentRepository {
             LegalClause(
                 id = "terms_06",
                 number = "06",
+                shortTopic = "Planos e Créditos IA",
+                title = "Assinaturas Opcionais, Créditos de IA e Pagamento via InfinitePay",
+                paragraphs = listOf(
+                    "Os recursos principais de edição local, AutoCut, legendas offline e roteiros IA permanecem disponíveis no plano Starter Gratuito. Planos pagos (Creator, Pro e Studio) e recargas avulsas de créditos destinam-se ao uso ampliado de geração de imagem/vídeo por IA em nuvem e à remoção de links patrocinados enquanto o plano estiver ativo.",
+                    "Todos os pagamentos são realizados externamente via Checkout Integrado da InfinitePay (Pix ou Cartão de Crédito), sendo os créditos e o status do plano liberados automaticamente apenas após confirmação servidor-a-servidor."
+                )
+            ),
+            LegalClause(
+                id = "terms_07",
+                number = "07",
                 shortTopic = "Suspensão e Foro",
                 title = "Modificações, Suspensão e Legislação Aplicável",
                 paragraphs = listOf(

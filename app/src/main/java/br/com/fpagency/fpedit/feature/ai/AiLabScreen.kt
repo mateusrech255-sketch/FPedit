@@ -32,6 +32,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.fpagency.fpedit.core.designsystem.theme.LocalMorphicEnabled
+import br.com.fpagency.fpedit.core.morphic.context.MorphicContentType
+import br.com.fpagency.fpedit.core.morphic.context.MorphicEditingState
+import br.com.fpagency.fpedit.core.morphic.context.MorphicScreenKind
+import br.com.fpagency.fpedit.core.morphic.context.MorphicTaskComplexity
+import br.com.fpagency.fpedit.core.morphic.context.ProvideMorphicContext
+import br.com.fpagency.fpedit.core.morphic.theme.Morphic
+import br.com.fpagency.fpedit.data.subscription.formatPlanDisplayName
 
 @Composable
 fun AiLabScreen(
@@ -42,6 +50,10 @@ fun AiLabScreen(
     modifier: Modifier = Modifier,
     initialToolToOpen: AiToolId? = null,
     onInitialToolConsumed: () -> Unit = {},
+    creditsBalance: Int = 0,
+    subscriptionPlan: String = "free",
+    isSubscriptionAdmin: Boolean = false,
+    onNavigateToSubscription: () -> Unit = {},
     viewModel: AiLabViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -88,13 +100,24 @@ fun AiLabScreen(
         }
     }
 
+    val morphicEnabled = LocalMorphicEnabled.current
+    ProvideMorphicContext(
+        screen = MorphicScreenKind.AiLab,
+        editingState = if (uiState.isProcessing) MorphicEditingState.HeavyProcessing else MorphicEditingState.Browsing,
+        contentType = MorphicContentType.AiGeneration,
+        taskComplexity = if (uiState.isProcessing) MorphicTaskComplexity.Critical else MorphicTaskComplexity.Medium,
+    ) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(AiStudioBg)
+            .background(if (morphicEnabled) Morphic.palette.canvas else AiStudioBg)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            AiLabTopBar()
+            AiLabTopBar(
+                creditsBalance = creditsBalance,
+                isAdmin = isSubscriptionAdmin,
+                onPlansClick = onNavigateToSubscription
+            )
 
             Column(
                 modifier = Modifier
@@ -104,6 +127,13 @@ fun AiLabScreen(
                     .padding(top = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                AiLabCreditsStrip(
+                    planName = formatPlanDisplayName(subscriptionPlan),
+                    creditsBalance = creditsBalance,
+                    isAdmin = isSubscriptionAdmin,
+                    onPlansClick = onNavigateToSubscription
+                )
+
                 AutoCutHeroBanner(
                     onStartAutoCut = { viewModel.onToolClicked(AiToolId.AUTOCUT) }
                 )
@@ -262,7 +292,11 @@ fun AiLabScreen(
                     onEdit = viewModel::editGeneratedImage,
                     onDismiss = viewModel::dismissDialog,
                     generatedImagePath = uiState.generatedMediaFilePath,
-                    errorMessage = uiState.mediaGenerationError
+                    errorMessage = uiState.mediaGenerationError,
+                    onUpgradeClick = {
+                        viewModel.dismissDialog()
+                        onNavigateToSubscription()
+                    }
                 )
             }
             AiToolId.VIDEO_GENERATOR -> {
@@ -291,7 +325,11 @@ fun AiLabScreen(
                     onEdit = viewModel::editGeneratedVideo,
                     onDismiss = viewModel::dismissDialog,
                     generatedVideoPath = uiState.generatedMediaFilePath,
-                    errorMessage = uiState.mediaGenerationError
+                    errorMessage = uiState.mediaGenerationError,
+                    onUpgradeClick = {
+                        viewModel.dismissDialog()
+                        onNavigateToSubscription()
+                    }
                 )
             }
             AiToolId.VIDEO_TRANSCRIBE,
@@ -305,6 +343,7 @@ fun AiLabScreen(
                 status = uiState.processingStatus
             )
         }
+    }
     }
 }
 

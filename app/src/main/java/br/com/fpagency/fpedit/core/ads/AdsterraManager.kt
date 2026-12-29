@@ -24,15 +24,25 @@ class AdsterraManager @Inject constructor(
         return elapsedMs < 0L || elapsedMs >= AdsterraConfig.COOLDOWN_MILLIS
     }
 
+    suspend fun hasAdFreeSubscription(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return runCatching {
+            userPreferencesRepository.hasActivePaidSubscription(nowMs)
+        }.getOrDefault(false)
+    }
+
     /**
-     * Abre o Direct Link da Adsterra via Chrome Custom Tabs quando fora do cooldown.
+     * Abre o Direct Link da Adsterra via Chrome Custom Tabs quando fora do cooldown
+     * e o usuário não possui assinatura paga ativa.
      * Retorna `true` se o Custom Tab / navegador foi aberto (devendo aguardar o retorno ao app)
-     * ou `false` se está em cooldown / sem navegador disponível (fluxo do editor segue imediatamente).
+     * ou `false` se está em cooldown, é assinante ou sem navegador disponível.
      */
     suspend fun openDirectLinkIfAllowed(
         activityContext: Context,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
+        if (hasAdFreeSubscription(nowMs)) {
+            return false
+        }
         if (!isCooldownElapsed(nowMs)) {
             return false
         }
