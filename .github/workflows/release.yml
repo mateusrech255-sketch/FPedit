@@ -277,9 +277,12 @@ jobs:
             "$BASE_PATH" \
             --clobber
 
-          # Remove APKs versionados antigos após o upload bem-sucedido
+          # Remove APKs versionados antigos e o antigo app-debug.apk após o upload bem-sucedido
           gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r asset; do
             case "$asset" in
+              app-debug.apk)
+                gh release delete-asset "$TAG" "$asset" --yes || true
+                ;;
               fpedit-v*.apk)
                 if [ "$asset" != "$VERSIONED_NAME" ]; then
                   gh release delete-asset "$TAG" "$asset" --yes || true
