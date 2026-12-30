@@ -97,34 +97,105 @@ jobs:
       - name: Validate and materialize release signing keystore
         id: signing
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RAW_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RAW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RAW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           MISSING=""
-          [ -z "$KEYSTORE_BASE64" ] && MISSING="${MISSING} KEYSTORE_BASE64"
-          [ -z "$KEYSTORE_PASSWORD" ] && MISSING="${MISSING} KEYSTORE_PASSWORD"
-          [ -z "$KEY_ALIAS" ] && MISSING="${MISSING} KEY_ALIAS"
-          [ -z "$KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
+          [ -z "$RAW_KEYSTORE_BASE64" ] && MISSING="${MISSING} KEYSTORE_BASE64"
+          [ -z "$RAW_KEYSTORE_PASSWORD" ] && MISSING="${MISSING} KEYSTORE_PASSWORD"
+          [ -z "$RAW_KEY_ALIAS" ] && MISSING="${MISSING} KEY_ALIAS"
+          [ -z "$RAW_KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
 
           if [ -n "$MISSING" ]; then
             echo "::error::Secrets de assinatura ausentes:${MISSING}. Configure-os em Settings -> Secrets and variables -> Actions. O fallback para assembleDebug foi bloqueado porque gera um debug.keystore com SHA-1 aleatório no runner, quebrando o Google Sign-In e o Firebase App Check."
             exit 1
           fi
 
-          KS_FILE="${RUNNER_TEMP}/fpedit-release.jks"
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KS_FILE"
-          chmod 600 "$KS_FILE"
-          echo "keystore_file=$KS_FILE" >> "$GITHUB_OUTPUT"
+          KS_FILE="${RUNNER_TEMP}/release-signing.jks"
+          export KS_FILE
+
+          python3 - <<'PY'
+          import base64
+          import os
+          import re
+          import sys
+
+          raw = os.environ.get("RAW_KEYSTORE_BASE64", "").strip()
+          # Remove prefixo acidental "KEYSTORE_BASE64=" e aspas caso a linha inteira tenha sido copiada
+          raw = re.sub(r"^[A-Za-z0-9_]+\s*=\s*", "", raw, count=1).strip().strip("\"'")
+          # Mantém apenas caracteres Base64 válidos (remove quebras de linha/espaços)
+          cleaned = re.sub(r"\s+", "", raw)
+
+          invalid_chars = sorted(set(re.findall(r"[^A-Za-z0-9+/=]", cleaned)))
+          if invalid_chars:
+              print(
+                  f"::error::O secret KEYSTORE_BASE64 contém caracteres inválidos fora do alfabeto Base64 (tamanho recebido: {len(cleaned)} chars). Cole apenas o valor puro do Base64 sem cabeçalhos ou texto extra.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          # Corrige eventual falta de '=' de padding no final da seleção
+          cleaned_no_pad = cleaned.rstrip("=")
+          if "=" in cleaned_no_pad:
+              print(
+                  f"::error::O secret KEYSTORE_BASE64 contém '=' no meio do valor (tamanho recebido: {len(cleaned)} chars). Verifique se não foram coladas múltiplas linhas de secrets juntas.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          rem = len(cleaned_no_pad) % 4
+          if rem == 1:
+              print(
+                  f"::error::O secret KEYSTORE_BASE64 parece truncado (tamanho sem padding={len(cleaned_no_pad)}, esperado ~3596 chars). Copie o conteúdo completo de KEYSTORE_BASE64_PURO.txt.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          padded = cleaned_no_pad + ("=" * ((4 - rem) % 4))
+
+          try:
+              data = base64.b64decode(padded, validate=True)
+          except Exception as exc:
+              print(
+                  f"::error::Falha ao decodificar KEYSTORE_BASE64 (tamanho={len(cleaned)} chars): {exc}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          if len(data) < 512:
+              print(
+                  f"::error::Keystore decodificada pequena demais ({len(data)} bytes; esperado ~2695 bytes). O valor colado em KEYSTORE_BASE64 foi truncado.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          ks_file = os.environ["KS_FILE"]
+          with open(ks_file, "wb") as f:
+              f.write(data)
+          os.chmod(ks_file, 0o600)
+          print(f"Keystore materializada com sucesso ({len(data)} bytes a partir de {len(cleaned)} chars Base64).")
+          PY
+
+          CLEAN_STORE_PASS=$(printf '%s' "$RAW_KEYSTORE_PASSWORD" | sed -E 's/^[[:space:]]*KEYSTORE_PASSWORD[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//')
+          CLEAN_ALIAS=$(printf '%s' "$RAW_KEY_ALIAS" | sed -E 's/^[[:space:]]*KEY_ALIAS[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//')
+
+          if ! keytool -J-Duser.language=en -J-Duser.country=US -list -keystore "$KS_FILE" -alias "$CLEAN_ALIAS" -storepass "$CLEAN_STORE_PASS" >/dev/null; then
+            echo "::error::Falha ao abrir a keystore com KEYSTORE_PASSWORD / KEY_ALIAS fornecidos. Verifique se os secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD e KEY_ALIAS foram colados completos e sem espaços extras."
+            exit 1
+          fi
 
       - name: Build signed Release APK
         env:
-          KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_file }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RAW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RAW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          export KEYSTORE_FILE="${RUNNER_TEMP}/release-signing.jks"
+          export KEYSTORE_PASSWORD=$(printf '%s' "$RAW_KEYSTORE_PASSWORD" | sed -E 's/^[[:space:]]*KEYSTORE_PASSWORD[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//')
+          export KEY_ALIAS=$(printf '%s' "$RAW_KEY_ALIAS" | sed -E 's/^[[:space:]]*KEY_ALIAS[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//')
+          export KEY_PASSWORD=$(printf '%s' "$RAW_KEY_PASSWORD" | sed -E 's/^[[:space:]]*KEY_PASSWORD[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//')
+
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
@@ -219,4 +290,4 @@ jobs:
 
       - name: Clean up signing files
         if: always()
-        run: rm -f "${RUNNER_TEMP}/fpedit-release.jks" "${{ github.workspace }}/release.keystore"
+        run: rm -f "${RUNNER_TEMP}/release-signing.jks" "${RUNNER_TEMP}/fpedit-release.jks" "${{ github.workspace }}/release.keystore"
