@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import br.com.fpagency.fpedit.core.auth.AuthMethod
 import br.com.fpagency.fpedit.core.auth.UserProfile
 import br.com.fpagency.fpedit.core.morphic.performance.MorphicQuality
 import br.com.fpagency.fpedit.core.morphic.performance.MorphicQualityMode
@@ -48,6 +49,7 @@ data class UserPreferences(
     val authLevel: String? = null,
     val authStatus: String? = null,
     val authEmailVerified: Boolean = false,
+    val lastAuthMethod: String? = null,
     val defaultResolution: String = "1080p",
     val defaultFrameRate: Int = 30,
     val defaultCodec: String = "h264",
@@ -156,6 +158,7 @@ class UserPreferencesRepository @Inject constructor(
         val AUTH_LEVEL = stringPreferencesKey("auth_level")
         val AUTH_STATUS = stringPreferencesKey("auth_status")
         val AUTH_EMAIL_VERIFIED = booleanPreferencesKey("auth_email_verified")
+        val LAST_AUTH_METHOD = stringPreferencesKey("last_auth_method")
         val DEFAULT_RESOLUTION = stringPreferencesKey("default_resolution")
         val DEFAULT_FRAME_RATE = intPreferencesKey("default_frame_rate")
         val DEFAULT_CODEC = stringPreferencesKey("default_codec")
@@ -204,6 +207,7 @@ class UserPreferencesRepository @Inject constructor(
                 authLevel = prefs[Keys.AUTH_LEVEL]?.takeIf { it.isNotBlank() },
                 authStatus = prefs[Keys.AUTH_STATUS]?.takeIf { it.isNotBlank() },
                 authEmailVerified = prefs[Keys.AUTH_EMAIL_VERIFIED] ?: false,
+                lastAuthMethod = prefs[Keys.LAST_AUTH_METHOD]?.takeIf { it.isNotBlank() },
                 defaultResolution = prefs[Keys.DEFAULT_RESOLUTION] ?: "1080p",
                 defaultFrameRate = prefs[Keys.DEFAULT_FRAME_RATE] ?: 30,
                 defaultCodec = prefs[Keys.DEFAULT_CODEC] ?: "h264",
@@ -228,6 +232,16 @@ class UserPreferencesRepository @Inject constructor(
                 pendingBillingCheckoutUrl = prefs[Keys.PENDING_BILLING_CHECKOUT_URL]?.takeIf { it.isNotBlank() }
             )
         }
+
+    val lastAuthMethod: Flow<AuthMethod?> = userPreferences.map { prefs ->
+        AuthMethod.fromStorageKey(prefs.lastAuthMethod)
+    }
+
+    suspend fun saveLastAuthMethod(method: AuthMethod) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[Keys.LAST_AUTH_METHOD] = method.storageKey
+        }
+    }
 
     suspend fun getSnapshot(): UserPreferences = userPreferences.first()
 

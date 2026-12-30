@@ -2,10 +2,20 @@ package br.com.fpagency.fpedit.core.auth
 
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
+import retrofit2.HttpException
 import retrofit2.http.Body
 import retrofit2.http.POST
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Indica que o backend da FP Agency recusou explicitamente o acesso (ex.: HTTP 401/403).
+ * Diferente de falhas de rede/offline, em que a sessão local permanece preservada.
+ */
+class RecruiterAuthorizationException(
+    val httpCode: Int,
+    cause: Throwable? = null,
+) : Exception("Conta sem autorização no ecossistema FP Agency.", cause)
 
 @JsonClass(generateAdapter = true)
 data class WorkerProfileRequest(
@@ -64,7 +74,7 @@ class RetrofitRecruiterProfileDataSource @Inject constructor(
                 )
             )
             if (!response.success || response.data == null) {
-                Result.failure(IllegalStateException("Perfil de recrutador indisponível."))
+                Result.failure(IllegalStateException("Perfil indisponível."))
             } else {
                 val data = response.data
                 Result.success(
@@ -76,6 +86,12 @@ class RetrofitRecruiterProfileDataSource @Inject constructor(
                         status = data.status?.trim()?.takeIf { it.isNotBlank() }
                     )
                 )
+            }
+        } catch (e: HttpException) {
+            if (e.code() == 401 || e.code() == 403) {
+                Result.failure(RecruiterAuthorizationException(e.code(), e))
+            } else {
+                Result.failure(e)
             }
         } catch (e: Exception) {
             Result.failure(e)

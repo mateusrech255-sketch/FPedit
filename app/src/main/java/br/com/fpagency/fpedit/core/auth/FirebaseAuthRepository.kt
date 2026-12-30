@@ -1,5 +1,6 @@
 package br.com.fpagency.fpedit.core.auth
 
+import android.app.Activity
 import android.content.Context
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -13,11 +14,13 @@ import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +48,12 @@ class FirebaseAuthRepository @Inject constructor(
 
     private val _authState = MutableStateFlow(resolveInitialAuthState())
     override val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    override val lastAuthMethod: Flow<AuthMethod?>
+        get() = userPreferencesRepository.lastAuthMethod
+
+    private val _sessionNotice = MutableStateFlow<String?>(null)
+    override val sessionNotice: StateFlow<String?> = _sessionNotice.asStateFlow()
 
     private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
         val user = auth.currentUser
@@ -81,12 +90,14 @@ class FirebaseAuthRepository @Inject constructor(
             val currentUser = firebaseAuth?.currentUser
             if (currentUser != null) {
                 stateMutex.withLock {
-                    if (firebaseAuth.currentUser?.uid != currentUser.uid) return@withLock
+                    if (firebaseAuth.currentUser?.uid != currentUser.uid || syncedUidInSession == currentUser.uid) {
+                        return@withLock
+                    }
                     val merged = mergeWithCachedExtras(currentUser.toUserProfile())
                     userPreferencesRepository.saveAuthProfile(merged)
                     _authState.value = AuthState.Authenticated(merged)
                 }
-                if (firebaseAuth.currentUser?.uid == currentUser.uid) {
+                if (firebaseAuth.currentUser?.uid == currentUser.uid && syncedUidInSession != currentUser.uid) {
                     launchSyncRecruiterProfile(currentUser.uid, force = false)
                 }
             } else if (firebaseAuth == null) {
@@ -100,6 +111,10 @@ class FirebaseAuthRepository @Inject constructor(
                 }
             }
         }
+    }
+
+    override fun clearSessionNotice() {
+        _sessionNotice.value = null
     }
 
     private fun resolveInitialAuthState(): AuthState {
@@ -117,47 +132,119 @@ class FirebaseAuthRepository @Inject constructor(
         val auth = firebaseAuth ?: return Result.failure(firebaseNotConfiguredException())
         val sanitizedEmail = email.trim()
         if (sanitizedEmail.isEmpty() || password.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Informe seu e-mail e senha."))
+            return Result.failure(
+                AuthException(
+                    kind = AuthErrorKind.Validation,
+                    userMessage = "Informe seu e-mail e sua senha.",
+                    diagnosticCode = "email_validation_empty",
+                )
+            )
         }
 
         return try {
             val authResult = auth.signInWithEmailAndPassword(sanitizedEmail, password).await()
             val user = authResult.user
-                ?: return Result.failure(IllegalStateException("Sessão não retornada pelo Firebase."))
+                ?: return Result.failure(
+                    AuthException(
+                        kind = AuthErrorKind.Unknown,
+                        userMessage = "Não foi possível concluir o acesso. Tente novamente.",
+                        diagnosticCode = "email_missing_firebase_user",
+                    )
+                )
             val profile = stateMutex.withLock {
+                _sessionNotice.value = null
                 val merged = mergeWithCachedExtras(user.toUserProfile())
                 userPreferencesRepository.saveAuthProfile(merged)
+                userPreferencesRepository.saveLastAuthMethod(AuthMethod.EMAIL)
                 _authState.value = AuthState.Authenticated(merged)
                 merged
             }
             launchSyncRecruiterProfile(user.uid, force = true)
             Result.success(profile)
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(mapAuthError(e), e))
+            Result.failure(mapAuthException(e, fallbackMethod = AuthMethod.EMAIL))
         }
     }
 
     override suspend fun signInWithGoogleIdToken(idToken: String): Result<UserProfile> {
         val auth = firebaseAuth ?: return Result.failure(firebaseNotConfiguredException())
         if (idToken.isBlank()) {
-            return Result.failure(IllegalArgumentException("Token do Google inválido."))
+            AuthDiagnostics.logWarning(
+                diagnosticCode = "google_blank_id_token",
+                kind = AuthErrorKind.Configuration,
+            )
+            return Result.failure(
+                AuthException(
+                    kind = AuthErrorKind.Configuration,
+                    userMessage = "Não foi possível entrar com o Google. Tente novamente.",
+                    diagnosticCode = "google_blank_id_token",
+                )
+            )
         }
 
         return try {
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             val authResult = auth.signInWithCredential(credential).await()
             val user = authResult.user
-                ?: return Result.failure(IllegalStateException("Sessão do Google não retornada pelo Firebase."))
+                ?: return Result.failure(
+                    AuthException(
+                        kind = AuthErrorKind.Unknown,
+                        userMessage = "Não foi possível entrar com o Google. Tente novamente.",
+                        diagnosticCode = "google_missing_firebase_user",
+                    )
+                )
             val profile = stateMutex.withLock {
+                _sessionNotice.value = null
                 val merged = mergeWithCachedExtras(user.toUserProfile())
                 userPreferencesRepository.saveAuthProfile(merged)
+                userPreferencesRepository.saveLastAuthMethod(AuthMethod.GOOGLE)
                 _authState.value = AuthState.Authenticated(merged)
                 merged
             }
             launchSyncRecruiterProfile(user.uid, force = true)
             Result.success(profile)
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(mapAuthError(e), e))
+            Result.failure(mapAuthException(e, fallbackMethod = AuthMethod.GOOGLE))
+        }
+    }
+
+    override suspend fun signInWithGoogleOAuthProvider(activity: Activity): Result<UserProfile> {
+        val auth = firebaseAuth ?: return Result.failure(firebaseNotConfiguredException())
+        return try {
+            val provider = OAuthProvider.newBuilder("google.com")
+                .addCustomParameter("prompt", "select_account")
+                .build()
+            val pendingTask = auth.pendingAuthResult
+            val authResult = if (pendingTask != null) {
+                pendingTask.await()
+            } else {
+                auth.startActivityForSignInWithProvider(activity, provider).await()
+            }
+            val user = authResult.user
+                ?: return Result.failure(
+                    AuthException(
+                        kind = AuthErrorKind.Unknown,
+                        userMessage = "Não foi possível entrar com o Google. Tente novamente.",
+                        diagnosticCode = "google_oauth_missing_firebase_user",
+                    )
+                )
+            val profile = stateMutex.withLock {
+                _sessionNotice.value = null
+                val merged = mergeWithCachedExtras(user.toUserProfile())
+                userPreferencesRepository.saveAuthProfile(merged)
+                userPreferencesRepository.saveLastAuthMethod(AuthMethod.GOOGLE)
+                _authState.value = AuthState.Authenticated(merged)
+                merged
+            }
+            launchSyncRecruiterProfile(user.uid, force = true)
+            Result.success(profile)
+        } catch (e: Exception) {
+            val mapped = mapAuthException(e, fallbackMethod = AuthMethod.GOOGLE)
+            if (mapped.kind == AuthErrorKind.Cancelled) {
+                Result.failure(GoogleSignInCancelledException())
+            } else {
+                Result.failure(mapped)
+            }
         }
     }
 
@@ -165,36 +252,68 @@ class FirebaseAuthRepository @Inject constructor(
         val auth = firebaseAuth ?: return Result.failure(firebaseNotConfiguredException())
         val sanitizedEmail = email.trim()
         if (sanitizedEmail.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Informe o e-mail da sua conta."))
+            return Result.failure(
+                AuthException(
+                    kind = AuthErrorKind.Validation,
+                    userMessage = "Informe o e-mail da sua conta.",
+                    diagnosticCode = "reset_email_empty",
+                )
+            )
         }
 
         return try {
             auth.sendPasswordResetEmail(sanitizedEmail).await()
             Result.success(Unit)
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(mapAuthError(e), e))
+            Result.failure(mapAuthException(e, fallbackMethod = AuthMethod.EMAIL))
         }
     }
 
     override suspend fun getIdToken(forceRefresh: Boolean): Result<String> {
         val user = firebaseAuth?.currentUser
-            ?: return Result.failure(IllegalStateException("Usuário não autenticado."))
+            ?: return Result.failure(
+                AuthException(
+                    kind = AuthErrorKind.SessionExpired,
+                    userMessage = "Sua sessão expirou. Entre novamente para continuar.",
+                    diagnosticCode = "token_no_current_user",
+                )
+            )
         return try {
             val token = user.getIdToken(forceRefresh).await().token
             if (!token.isNullOrBlank()) {
                 Result.success(token)
             } else {
-                Result.failure(IllegalStateException("Token JWT vazio retornado pelo Firebase Auth."))
+                AuthDiagnostics.logWarning(
+                    diagnosticCode = "token_empty_result",
+                    kind = AuthErrorKind.SessionExpired,
+                )
+                Result.failure(
+                    AuthException(
+                        kind = AuthErrorKind.SessionExpired,
+                        userMessage = "Sua sessão expirou. Entre novamente para continuar.",
+                        diagnosticCode = "token_empty_result",
+                    )
+                )
             }
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(mapAuthError(e), e))
+            val mapped = mapAuthException(e)
+            if (mapped.kind == AuthErrorKind.SessionExpired || mapped.kind == AuthErrorKind.Unauthorized) {
+                revokeSessionWithNotice(mapped.userMessage)
+            }
+            Result.failure(mapped)
         }
     }
 
     override suspend fun syncRecruiterProfile(): Result<UserProfile> {
         return syncMutex.withLock {
             val user = firebaseAuth?.currentUser
-                ?: return@withLock Result.failure(IllegalStateException("Usuário não autenticado."))
+                ?: return@withLock Result.failure(
+                    AuthException(
+                        kind = AuthErrorKind.SessionExpired,
+                        userMessage = "Sua sessão expirou. Entre novamente para continuar.",
+                        diagnosticCode = "sync_no_current_user",
+                    )
+                )
             val targetUid = user.uid
 
             val idToken = getIdToken(forceRefresh = false).getOrElse { error ->
@@ -202,7 +321,45 @@ class FirebaseAuthRepository @Inject constructor(
             }
 
             val payload = recruiterProfileDataSource.fetchProfile(idToken).getOrElse { error ->
+                if (error is RecruiterAuthorizationException) {
+                    AuthDiagnostics.logWarning(
+                        diagnosticCode = "recruiter_backend_forbidden_${error.httpCode}",
+                        kind = AuthErrorKind.Unauthorized,
+                        throwable = error,
+                    )
+                    val notice = if (error.httpCode == 401) {
+                        "Sua sessão expirou. Entre novamente para continuar."
+                    } else {
+                        "Sua conta não possui acesso ao FPEdit."
+                    }
+                    revokeSessionWithNotice(notice)
+                    return@withLock Result.failure(
+                        AuthException(
+                            kind = if (error.httpCode == 401) AuthErrorKind.SessionExpired else AuthErrorKind.Unauthorized,
+                            userMessage = notice,
+                            diagnosticCode = "recruiter_backend_http_${error.httpCode}",
+                            cause = error,
+                        )
+                    )
+                }
                 return@withLock Result.failure(error)
+            }
+
+            if (isDisallowedAccountStatus(payload.status)) {
+                AuthDiagnostics.logWarning(
+                    diagnosticCode = "recruiter_status_disallowed",
+                    kind = AuthErrorKind.Unauthorized,
+                    detail = "status=${payload.status}",
+                )
+                val notice = "Sua conta não possui acesso ao FPEdit."
+                revokeSessionWithNotice(notice)
+                return@withLock Result.failure(
+                    AuthException(
+                        kind = AuthErrorKind.Unauthorized,
+                        userMessage = notice,
+                        diagnosticCode = "recruiter_status_disallowed",
+                    )
+                )
             }
 
             val updatedProfile = stateMutex.withLock {
@@ -230,13 +387,27 @@ class FirebaseAuthRepository @Inject constructor(
                 _authState.value = AuthState.Authenticated(nextProfile)
                 syncedUidInSession = targetUid
                 nextProfile
-            } ?: return@withLock Result.failure(IllegalStateException("Sessão encerrada durante a sincronização."))
+            } ?: return@withLock Result.failure(
+                AuthException(
+                    kind = AuthErrorKind.SessionExpired,
+                    userMessage = "Sua sessão expirou. Entre novamente para continuar.",
+                    diagnosticCode = "sync_session_ended",
+                )
+            )
 
             Result.success(updatedProfile)
         }
     }
 
     override suspend fun signOut() {
+        performSignOut(notice = null)
+    }
+
+    private suspend fun revokeSessionWithNotice(notice: String) {
+        performSignOut(notice = notice)
+    }
+
+    private suspend fun performSignOut(notice: String?) {
         stateMutex.withLock {
             initJob?.cancel()
             initJob = null
@@ -247,7 +418,9 @@ class FirebaseAuthRepository @Inject constructor(
             runCatching {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
             }
+            // Preserva projetos locais em Room e mantém LAST_AUTH_METHOD no DataStore.
             userPreferencesRepository.clearAuthSession()
+            _sessionNotice.value = notice
             _authState.value = AuthState.Unauthenticated
         }
     }
@@ -271,7 +444,7 @@ class FirebaseAuthRepository @Inject constructor(
             userPreferencesRepository.getSnapshot().toCachedUserProfileOrNull()
         }.getOrNull()
 
-        if ((cached == null) || (cached.uid != baseProfile.uid)) {
+        if (cached == null || cached.uid != baseProfile.uid) {
             return baseProfile
         }
 
@@ -296,36 +469,193 @@ class FirebaseAuthRepository @Inject constructor(
         )
     }
 
-    private fun firebaseNotConfiguredException(): IllegalStateException =
-        IllegalStateException(
-            "Firebase ainda não configurado neste build. Adicione o google-services.json em app/."
+    private fun firebaseNotConfiguredException(): AuthException {
+        AuthDiagnostics.logWarning(
+            diagnosticCode = "firebase_app_not_configured",
+            kind = AuthErrorKind.Configuration,
         )
+        return AuthException(
+            kind = AuthErrorKind.Configuration,
+            userMessage = "O serviço de acesso está temporariamente indisponível. Tente novamente.",
+            diagnosticCode = "firebase_app_not_configured",
+        )
+    }
 
-    private fun mapAuthError(error: Exception): String {
-        return when (error) {
-            is FirebaseNetworkException ->
-                "Sem conexão com a internet. Conecte-se para autenticar."
-            is FirebaseTooManyRequestsException ->
-                "Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente."
+    private fun isDisallowedAccountStatus(status: String?): Boolean {
+        val normalized = status?.trim()?.lowercase() ?: return false
+        return normalized in DISALLOWED_STATUS_VALUES
+    }
+
+    private fun mapAuthException(
+        error: Exception,
+        fallbackMethod: AuthMethod? = null,
+    ): AuthException {
+        if (error is AuthException) return error
+
+        val fallbackMessage = when (fallbackMethod) {
+            AuthMethod.GOOGLE -> "Não foi possível entrar com o Google. Tente novamente."
+            else -> "Não foi possível concluir o acesso. Tente novamente."
+        }
+
+        val mapped = when (error) {
+            is FirebaseNetworkException -> AuthException(
+                kind = AuthErrorKind.Network,
+                userMessage = "Não foi possível conectar. Verifique sua internet.",
+                diagnosticCode = "firebase_network",
+                cause = error,
+            )
+            is FirebaseTooManyRequestsException -> AuthException(
+                kind = AuthErrorKind.TooManyRequests,
+                userMessage = "Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente.",
+                diagnosticCode = "firebase_too_many_requests",
+                cause = error,
+            )
             is FirebaseAuthInvalidUserException -> when (error.errorCode) {
-                "ERROR_USER_DISABLED" -> "Sua conta está desativada no ecossistema FP Agency."
-                else -> "Nenhuma conta encontrada com este e-mail."
+                "ERROR_USER_DISABLED" -> AuthException(
+                    kind = AuthErrorKind.Unauthorized,
+                    userMessage = "Sua conta não possui acesso ao FPEdit.",
+                    diagnosticCode = "firebase_user_disabled",
+                    cause = error,
+                )
+                "ERROR_USER_TOKEN_EXPIRED" -> AuthException(
+                    kind = AuthErrorKind.SessionExpired,
+                    userMessage = "Sua sessão expirou. Entre novamente para continuar.",
+                    diagnosticCode = "firebase_token_expired",
+                    cause = error,
+                )
+                else -> AuthException(
+                    kind = AuthErrorKind.AccountNotFound,
+                    userMessage = "Não encontramos uma conta disponível para entrar.",
+                    diagnosticCode = "firebase_invalid_user_${error.errorCode}",
+                    cause = error,
+                )
             }
             is FirebaseAuthInvalidCredentialsException -> when (error.errorCode) {
-                "ERROR_INVALID_EMAIL" -> "Formato de e-mail inválido."
-                else -> "E-mail ou senha incorretos."
+                "ERROR_INVALID_EMAIL" -> AuthException(
+                    kind = AuthErrorKind.Validation,
+                    userMessage = "Informe um e-mail válido.",
+                    diagnosticCode = "firebase_invalid_email",
+                    cause = error,
+                )
+                else -> AuthException(
+                    kind = AuthErrorKind.InvalidCredentials,
+                    userMessage = "Verifique seu e-mail e sua senha.",
+                    diagnosticCode = "firebase_invalid_credentials_${error.errorCode}",
+                    cause = error,
+                )
             }
             is FirebaseAuthException -> when (error.errorCode) {
-                "ERROR_INVALID_EMAIL" -> "Formato de e-mail inválido."
-                "ERROR_USER_DISABLED" -> "Sua conta está desativada no ecossistema FP Agency."
-                "ERROR_USER_NOT_FOUND" -> "Nenhuma conta encontrada com este e-mail."
-                "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> "E-mail ou senha incorretos."
-                "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
-                    "Este e-mail já está vinculado a outro método de login."
-                else -> "Não foi possível autenticar agora (${error.errorCode})."
+                "ERROR_INVALID_EMAIL" -> AuthException(
+                    kind = AuthErrorKind.Validation,
+                    userMessage = "Informe um e-mail válido.",
+                    diagnosticCode = "firebase_invalid_email",
+                    cause = error,
+                )
+                "ERROR_USER_DISABLED" -> AuthException(
+                    kind = AuthErrorKind.Unauthorized,
+                    userMessage = "Sua conta não possui acesso ao FPEdit.",
+                    diagnosticCode = "firebase_user_disabled",
+                    cause = error,
+                )
+                "ERROR_USER_NOT_FOUND" -> AuthException(
+                    kind = AuthErrorKind.AccountNotFound,
+                    userMessage = "Não encontramos uma conta disponível para entrar.",
+                    diagnosticCode = "firebase_user_not_found",
+                    cause = error,
+                )
+                "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> AuthException(
+                    kind = AuthErrorKind.InvalidCredentials,
+                    userMessage = "Verifique seu e-mail e sua senha.",
+                    diagnosticCode = "firebase_invalid_credential",
+                    cause = error,
+                )
+                "ERROR_USER_TOKEN_EXPIRED" -> AuthException(
+                    kind = AuthErrorKind.SessionExpired,
+                    userMessage = "Sua sessão expirou. Entre novamente para continuar.",
+                    diagnosticCode = "firebase_token_expired",
+                    cause = error,
+                )
+                "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" -> AuthException(
+                    kind = AuthErrorKind.AccountCollision,
+                    userMessage = "Este e-mail já está vinculado a outro método de acesso.",
+                    diagnosticCode = "firebase_account_collision",
+                    cause = error,
+                )
+                "ERROR_WEB_CONTEXT_CANCELED" -> AuthException(
+                    kind = AuthErrorKind.Cancelled,
+                    userMessage = "Login com o Google cancelado.",
+                    diagnosticCode = "firebase_web_context_canceled",
+                    cause = error,
+                )
+                "ERROR_INVALID_CERT_HASH", "ERROR_APP_NOT_AUTHORIZED" -> AuthException(
+                    kind = AuthErrorKind.Configuration,
+                    userMessage = fallbackMessage,
+                    diagnosticCode = "firebase_${error.errorCode.lowercase()}",
+                    cause = error,
+                )
+                "ERROR_OPERATION_NOT_ALLOWED" -> AuthException(
+                    kind = AuthErrorKind.Configuration,
+                    userMessage = fallbackMessage,
+                    diagnosticCode = "firebase_operation_not_allowed",
+                    cause = error,
+                )
+                else -> AuthException(
+                    kind = AuthErrorKind.Unknown,
+                    userMessage = fallbackMessage,
+                    diagnosticCode = "firebase_auth_${error.errorCode}",
+                    cause = error,
+                )
             }
-            else -> error.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: "Não foi possível concluir a autenticação."
+            else -> {
+                val msg = error.message.orEmpty().lowercase()
+                if (msg.contains("web operation was canceled by the user") ||
+                    msg.contains("canceled by the user") ||
+                    msg.contains("cancelled by the user")
+                ) {
+                    AuthException(
+                        kind = AuthErrorKind.Cancelled,
+                        userMessage = "Login com o Google cancelado.",
+                        diagnosticCode = "firebase_web_canceled",
+                        cause = error,
+                    )
+                } else {
+                    AuthException(
+                        kind = AuthErrorKind.Unknown,
+                        userMessage = fallbackMessage,
+                        diagnosticCode = "firebase_unexpected",
+                        cause = error,
+                    )
+                }
+            }
         }
+
+        AuthDiagnostics.logWarning(
+            diagnosticCode = mapped.diagnosticCode,
+            kind = mapped.kind,
+            throwable = error,
+        )
+        return mapped
+    }
+
+    private companion object {
+        val DISALLOWED_STATUS_VALUES = setOf(
+            "disabled",
+            "desativado",
+            "desativada",
+            "blocked",
+            "bloqueado",
+            "bloqueada",
+            "suspended",
+            "suspenso",
+            "suspensa",
+            "revoked",
+            "revogado",
+            "revogada",
+            "inactive",
+            "inativo",
+            "inativa",
+            "unauthorized",
+            "denied",
+        )
     }
 }
