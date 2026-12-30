@@ -587,12 +587,15 @@ class FirebaseAuthRepository @Inject constructor(
                     diagnosticCode = "firebase_web_context_canceled",
                     cause = error,
                 )
-                "ERROR_INVALID_CERT_HASH", "ERROR_APP_NOT_AUTHORIZED" -> AuthException(
-                    kind = AuthErrorKind.Configuration,
-                    userMessage = fallbackMessage,
-                    diagnosticCode = "firebase_${error.errorCode.lowercase()}",
-                    cause = error,
-                )
+                "ERROR_INVALID_CERT_HASH", "ERROR_APP_NOT_AUTHORIZED" -> {
+                    AuthDiagnostics.logSigningCertificateSummary(context)
+                    AuthException(
+                        kind = AuthErrorKind.Configuration,
+                        userMessage = fallbackMessage,
+                        diagnosticCode = "firebase_${error.errorCode.lowercase()}",
+                        cause = error,
+                    )
+                }
                 "ERROR_OPERATION_NOT_ALLOWED" -> AuthException(
                     kind = AuthErrorKind.Configuration,
                     userMessage = fallbackMessage,

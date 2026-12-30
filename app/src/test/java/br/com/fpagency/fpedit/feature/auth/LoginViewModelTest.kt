@@ -292,4 +292,55 @@ class LoginViewModelTest {
             viewModel.uiState.value.infoMessage
         )
     }
+
+    @Test
+    fun `signInWithGoogle skips doomed OAuth fallback when primary error is hard OAuth SHA-1 misconfiguration`() = runTest {
+        val activity: android.app.Activity = mockk(relaxed = true)
+        coEvery { googleSignInHelper.requestGoogleIdToken(activity) } returns Result.failure(
+            AuthException(
+                kind = AuthErrorKind.Configuration,
+                userMessage = "Não foi possível entrar com o Google. Tente novamente.",
+                diagnosticCode = "google_oauth_configuration_error",
+            )
+        )
+
+        val viewModel = LoginViewModel(authRepository, googleSignInHelper)
+        viewModel.signInWithGoogle(activity)
+
+        coVerify(exactly = 0) { authRepository.signInWithGoogleOAuthProvider(any()) }
+        assertFalse(viewModel.uiState.value.isGoogleLoading)
+        assertEquals(
+            "Não foi possível entrar com o Google. Tente novamente.",
+            viewModel.uiState.value.errorMessage,
+        )
+    }
+
+    @Test
+    fun `signInWithGoogle preserves specific primary reauth message when OAuth fallback fails with generic Configuration`() = runTest {
+        val activity: android.app.Activity = mockk(relaxed = true)
+        coEvery { googleSignInHelper.requestGoogleIdToken(activity) } returns Result.failure(
+            AuthException(
+                kind = AuthErrorKind.Configuration,
+                userMessage = "Não foi possível entrar com esta conta Google. Tente novamente ou use e-mail e senha.",
+                diagnosticCode = "google_account_reauth_failed",
+            )
+        )
+        coEvery { authRepository.signInWithGoogleOAuthProvider(activity) } returns Result.failure(
+            AuthException(
+                kind = AuthErrorKind.Configuration,
+                userMessage = "Não foi possível entrar com o Google. Tente novamente.",
+                diagnosticCode = "firebase_error_invalid_cert_hash",
+            )
+        )
+
+        val viewModel = LoginViewModel(authRepository, googleSignInHelper)
+        viewModel.signInWithGoogle(activity)
+
+        coVerify(exactly = 1) { authRepository.signInWithGoogleOAuthProvider(activity) }
+        assertFalse(viewModel.uiState.value.isGoogleLoading)
+        assertEquals(
+            "Não foi possível entrar com esta conta Google. Tente novamente ou use e-mail e senha.",
+            viewModel.uiState.value.errorMessage,
+        )
+    }
 }

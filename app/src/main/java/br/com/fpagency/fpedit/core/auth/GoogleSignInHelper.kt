@@ -406,6 +406,7 @@ class GoogleSignInHelper @Inject constructor(
                     detail = sanitizeDiagnosticDetail(rawMessage),
                     throwable = cause,
                 )
+                AuthDiagnostics.logSigningCertificateSummary(appContext)
                 AuthException(
                     kind = AuthErrorKind.Configuration,
                     userMessage = "Não foi possível entrar com o Google. Tente novamente.",
@@ -420,6 +421,7 @@ class GoogleSignInHelper @Inject constructor(
                     detail = sanitizeDiagnosticDetail(rawMessage),
                     throwable = cause,
                 )
+                AuthDiagnostics.logSigningCertificateSummary(appContext)
                 AuthException(
                     kind = AuthErrorKind.Configuration,
                     userMessage = "Não foi possível entrar com esta conta Google. Tente novamente ou use e-mail e senha.",

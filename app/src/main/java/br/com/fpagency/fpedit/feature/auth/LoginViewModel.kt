@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.fpagency.fpedit.core.auth.AuthDiagnostics
 import br.com.fpagency.fpedit.core.auth.AuthErrorKind
 import br.com.fpagency.fpedit.core.auth.AuthException
 import br.com.fpagency.fpedit.core.auth.AuthMethod
@@ -243,11 +244,20 @@ class LoginViewModel @Inject constructor(
                     } else {
                         val authError = error as? AuthException
                         val activity = activityContext.findActivityOrNull()
-                        val shouldTryOAuthFallback = authError?.kind in setOf(
-                            AuthErrorKind.Configuration,
-                            AuthErrorKind.ProviderUnavailable,
-                            AuthErrorKind.NoCredentialsAvailable,
-                        )
+                        val isHardOAuthMisconfiguration =
+                            authError?.diagnosticCode in NON_FALLBACK_OAUTH_DIAGNOSTICS
+                        val shouldTryOAuthFallback = !isHardOAuthMisconfiguration &&
+                            authError?.kind in setOf(
+                                AuthErrorKind.Configuration,
+                                AuthErrorKind.ProviderUnavailable,
+                                AuthErrorKind.NoCredentialsAvailable,
+                            )
+                        if (isHardOAuthMisconfiguration) {
+                            AuthDiagnostics.logInfo(
+                                event = "google_oauth_fallback_skipped",
+                                detail = "reason=${authError?.diagnosticCode}",
+                            )
+                        }
                         if (shouldTryOAuthFallback && activity != null) {
                             val fallbackResult = authRepository.signInWithGoogleOAuthProvider(activity)
                             fallbackResult.fold(
@@ -267,15 +277,26 @@ class LoginViewModel @Inject constructor(
                                         _uiState.update { it.copy(activeMethodLoading = null) }
                                     } else {
                                         val fbAuthError = fallbackError as? AuthException
+                                        AuthDiagnostics.logWarning(
+                                            diagnosticCode = "google_oauth_fallback_failed",
+                                            kind = fbAuthError?.kind ?: AuthErrorKind.Unknown,
+                                            detail = "primary=${authError?.diagnosticCode ?: "none"} fallback=${fbAuthError?.diagnosticCode ?: "none"}",
+                                            throwable = fallbackError,
+                                        )
+                                        val effectiveError = selectEffectiveGoogleError(
+                                            primaryError = authError,
+                                            fallbackError = fallbackError,
+                                        )
+                                        val effectiveAuthError = effectiveError as? AuthException
                                         _uiState.update {
                                             it.copy(
                                                 activeMethodLoading = null,
                                                 feedback = AuthFeedback(
                                                     message = resolveUserFacingMessage(
-                                                        error = fallbackError,
+                                                        error = effectiveError,
                                                         fallback = "Não foi possível entrar com o Google. Tente novamente.",
                                                     ),
-                                                    kind = resolveFeedbackKind(fbAuthError?.kind),
+                                                    kind = resolveFeedbackKind(effectiveAuthError?.kind),
                                                 ),
                                             )
                                         }
@@ -417,6 +438,26 @@ class LoginViewModel @Inject constructor(
         else -> AuthFeedbackKind.Error
     }
 
+    private fun selectEffectiveGoogleError(
+        primaryError: AuthException?,
+        fallbackError: Throwable,
+    ): Throwable {
+        val fbAuthError = fallbackError as? AuthException
+        if (primaryError == null) return fallbackError
+        if (fbAuthError == null) return primaryError
+        // Se o fallback falhou com erro específico acionável (rede, conta bloqueada, colisão, rate-limit),
+        // prioriza o erro do fallback; caso contrário (Unknown/Configuration genérico), preserva a
+        // orientação mais específica já produzida pelo fluxo primário.
+        val actionableFallbackKinds = setOf(
+            AuthErrorKind.Network,
+            AuthErrorKind.TooManyRequests,
+            AuthErrorKind.Unauthorized,
+            AuthErrorKind.AccountCollision,
+            AuthErrorKind.SessionExpired,
+        )
+        return if (fbAuthError.kind in actionableFallbackKinds) fbAuthError else primaryError
+    }
+
     private tailrec fun Context.findActivityOrNull(): Activity? {
         return when (this) {
             is Activity -> this
@@ -429,6 +470,10 @@ class LoginViewModel @Inject constructor(
         const val MAX_CONSECUTIVE_FAILURES = 5
         const val BASE_COOLDOWN_MS = 15_000L
         const val SERVER_COOLDOWN_MS = 30_000L
+        val NON_FALLBACK_OAUTH_DIAGNOSTICS = setOf(
+            "google_oauth_configuration_error",
+            "google_missing_web_client_id",
+        )
         val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
         val TECHNICAL_LEAK_TOKENS = listOf(
             "sha-1",

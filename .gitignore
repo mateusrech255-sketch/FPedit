@@ -13,6 +13,13 @@
 .externalNativeBuild
 .cxx
 local.properties
+keystore.properties
+*github-secrets*.txt
+*.jks
+*.keystore
+*.p12
+*.pfx
+/keystore/
 .kotlin/
 /app/libs/*.aar
 /app/libs/*.tmp

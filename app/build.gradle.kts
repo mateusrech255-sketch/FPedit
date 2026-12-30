@@ -15,10 +15,36 @@ plugins {
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
-    localProperties.load(localPropertiesFile.inputStream())
+    localPropertiesFile.inputStream().use { localProperties.load(it) }
 }
 val geminiProxyBaseUrl = localProperties.getProperty("GEMINI_PROXY_BASE_URL")
     ?: "https://fpedit-api.fpagency.com.br/"
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+val releaseStoreFilePath = keystoreProperties.getProperty("storeFile")?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("KEYSTORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseStoreFile = releaseStoreFilePath?.let { path ->
+    val candidate = file(path)
+    if (candidate.isAbsolute) candidate else rootProject.file(path)
+}
+val releaseStorePassword = keystoreProperties.getProperty("storePassword")?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("KEYSTORE_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("KEY_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() }
+val hasReleaseSigning = releaseStoreFile?.exists() == true &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 val sherpaAarFile = file("libs/sherpa-onnx-2.0.4.aar")
 val sherpaAarExpectedBytes = 58_117_176L
@@ -51,15 +77,31 @@ android {
         applicationId = "br.com.fpagency.fpedit"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GEMINI_PROXY_BASE_URL", "\"$geminiProxyBaseUrl\"")
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
